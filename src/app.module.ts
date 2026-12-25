@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { DashboardModule } from './dashboard/dashboard.module';
 import { UsersModule } from './users/users.module';
 import { CategoriesModule } from './categories/categories.module';
 import { ProductsModule } from './products/products.module';
@@ -10,6 +11,7 @@ import { PartsModule } from './parts/parts.module';
 import { RepairsModule } from './repairs/repairs.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { AuthModule } from './auth/auth.module';
+import { ReportsModule } from './reports/reports.module';
 
 @Module({
   imports: [
@@ -28,6 +30,7 @@ import { AuthModule } from './auth/auth.module';
         synchronize: true,
       }),
     }),
+    DashboardModule,
     UsersModule,
     CategoriesModule,
     ProductsModule,
@@ -37,6 +40,7 @@ import { AuthModule } from './auth/auth.module';
     RepairsModule,
     FeedbackModule,
     AuthModule,
+    ReportsModule,
   ],
 })
 export class AppModule {}

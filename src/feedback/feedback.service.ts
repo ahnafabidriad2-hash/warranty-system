@@ -12,7 +12,8 @@ import { Repairs } from '../repairs/entities/repairs.entity';
 import { Users } from '../users/entities/users.entity';
 import { CreateFeedbackDto } from './dto/create-feedback.dto';
 import { UpdateFeedbackDto } from './dto/update-feedback.dto';
-import { PaginationDto, paginate } from '../common/dto/pagination.dto';
+import { FeedbackQueryDto } from './dto/feedback-query.dto';
+import { paginate } from '../common/dto/pagination.dto';
 import { RepairStatus } from '../common/enums/repair-status.enum';
 import { Role } from '../common/enums/role.enum';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator';
@@ -28,9 +29,11 @@ export class FeedbackService {
     private readonly usersRepo: Repository<Users>,
   ) {}
 
-  // GET /feedback?page=1&limit=10 (Admin)
-  async findAll(query: PaginationDto) {
+  // GET /feedback?page=1&limit=10&rating=5 (Admin)
+  async findAll(query: FeedbackQueryDto) {
     const [items, total] = await this.feedbackRepo.findAndCount({
+      // an undefined rating means no filter
+      where: { rating: query.rating },
       relations: { repair: true, customer: true },
       order: { createdAt: 'DESC' },
       skip: (query.page - 1) * query.limit,
