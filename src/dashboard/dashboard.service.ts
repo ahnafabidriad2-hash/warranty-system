@@ -6,6 +6,7 @@ import { today } from '../common/date.util';
 import { ClaimStatus } from '../common/enums/claim-status.enum';
 import { RepairStatus } from '../common/enums/repair-status.enum';
 import { Role } from '../common/enums/role.enum';
+import { Parts } from '../parts/entities/parts.entity';
 import { Repairs } from '../repairs/entities/repairs.entity';
 import { Users } from '../users/entities/users.entity';
 import { Warranties } from '../warranties/entities/warranties.entity';
@@ -21,6 +22,8 @@ export class DashboardService {
     private readonly claimsRepo: Repository<Claims>,
     @InjectRepository(Repairs)
     private readonly repairsRepo: Repository<Repairs>,
+    @InjectRepository(Parts)
+    private readonly partsRepo: Repository<Parts>,
   ) {}
 
   // GET /dashboard/admin
@@ -31,6 +34,7 @@ export class DashboardService {
       pendingClaims,
       openRepairs,
       overdueRepairs,
+      lowStockParts,
     ] = await Promise.all([
       this.countUsersPerRole(),
       this.warrantiesRepo.count({
@@ -46,6 +50,10 @@ export class DashboardService {
           dueDate: LessThan(today()),
         },
       }),
+      this.partsRepo
+        .createQueryBuilder('part')
+        .where('part.stock < part.minStock')
+        .getCount(),
     ]);
 
     return {
@@ -54,6 +62,7 @@ export class DashboardService {
       pendingClaims,
       openRepairs,
       overdueRepairs,
+      lowStockParts,
     };
   }
 
