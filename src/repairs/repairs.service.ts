@@ -16,7 +16,7 @@ import { CreateRepairDto } from './dto/create-repair.dto';
 import { UpdateRepairDto } from './dto/update-repair.dto';
 import { CompleteRepairDto } from './dto/complete-repair.dto';
 import { RepairQueryDto } from './dto/repair-query.dto';
-import { paginate } from '../common/dto/pagination.dto';
+import { PaginationDto, paginate } from '../common/dto/pagination.dto';
 import { daysFromToday, today } from '../common/date.util';
 import { ClaimStatus } from '../common/enums/claim-status.enum';
 import { RepairStatus } from '../common/enums/repair-status.enum';
@@ -71,6 +71,27 @@ export class RepairsService {
     }
 
     const [items, total] = await qb.getManyAndCount();
+    return paginate(items, total, query);
+  }
+
+  // GET /repairs/mine (Customer)
+  // Technician notes and staff details are left out on purpose.
+  async findForCustomer(customerId: string, query: PaginationDto) {
+    const [items, total] = await this.repairsRepo.findAndCount({
+      select: {
+        id: true,
+        status: true,
+        dueDate: true,
+        completedAt: true,
+        createdAt: true,
+        claim: { id: true, issueDescription: true, status: true },
+      },
+      relations: { claim: true },
+      where: { claim: { warranty: { customer: { id: customerId } } } },
+      order: { createdAt: 'DESC' },
+      skip: (query.page - 1) * query.limit,
+      take: query.limit,
+    });
     return paginate(items, total, query);
   }
 
