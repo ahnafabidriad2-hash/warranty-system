@@ -14,7 +14,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { FeedbackService } from './feedback.service';
 import { CreateFeedbackDto } from './dto/create-feedback.dto';
 import { UpdateFeedbackDto } from './dto/update-feedback.dto';
-import { PaginationDto } from '../common/dto/pagination.dto';
+import { FeedbackQueryDto } from './dto/feedback-query.dto';
 import { ApiPaginated } from '../common/decorators/api-paginated.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { Role } from '../common/enums/role.enum';
@@ -32,9 +32,9 @@ export class FeedbackController {
 
   @Get()
   @Roles(Role.ADMIN)
-  @ApiOperation({ summary: 'List feedback with pagination (Admin)' })
+  @ApiOperation({ summary: 'List feedback, filter by rating (Admin)' })
   @ApiPaginated('Feedback, newest first')
-  findAll(@Query() query: PaginationDto) {
+  findAll(@Query() query: FeedbackQueryDto) {
     return this.feedbackService.findAll(query);
   }
 
