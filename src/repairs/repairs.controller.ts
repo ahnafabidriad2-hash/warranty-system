@@ -17,6 +17,7 @@ import { CreateRepairDto } from './dto/create-repair.dto';
 import { UpdateRepairDto } from './dto/update-repair.dto';
 import { CompleteRepairDto } from './dto/complete-repair.dto';
 import { RepairQueryDto } from './dto/repair-query.dto';
+import { PaginationDto } from '../common/dto/pagination.dto';
 import { ApiPaginated } from '../common/decorators/api-paginated.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { Role } from '../common/enums/role.enum';
@@ -38,6 +39,18 @@ export class RepairsController {
   @ApiPaginated('Repairs, newest first')
   findAll(@Query() query: RepairQueryDto) {
     return this.repairsService.findAll(query);
+  }
+
+  // must stay above ':id', or 'mine' would be read as an id
+  @Get('mine')
+  @Roles(Role.CUSTOMER)
+  @ApiOperation({ summary: 'List repairs on your own warranties (Customer)' })
+  @ApiPaginated('Own repairs, newest first')
+  findMine(
+    @Query() query: PaginationDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.repairsService.findForCustomer(user.id, query);
   }
 
   @Get(':id')
