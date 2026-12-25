@@ -15,11 +15,16 @@ import { Parts } from '../parts/entities/parts.entity';
 import { CreateRepairDto } from './dto/create-repair.dto';
 import { UpdateRepairDto } from './dto/update-repair.dto';
 import { CompleteRepairDto } from './dto/complete-repair.dto';
-import { PaginationDto, paginate } from '../common/dto/pagination.dto';
+import { RepairQueryDto } from './dto/repair-query.dto';
+import { paginate } from '../common/dto/pagination.dto';
+import { daysFromToday, today } from '../common/date.util';
 import { ClaimStatus } from '../common/enums/claim-status.enum';
 import { RepairStatus } from '../common/enums/repair-status.enum';
 import { Role } from '../common/enums/role.enum';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator';
+
+// a new repair is due this many days after it is created
+const DEFAULT_REPAIR_DAYS = 7;
 
 @Injectable()
 export class RepairsService {
@@ -34,14 +39,38 @@ export class RepairsService {
     private readonly dataSource: DataSource,
   ) {}
 
-  // GET /repairs?page=1&limit=10
-  async findAll(query: PaginationDto) {
-    const [items, total] = await this.repairsRepo.findAndCount({
-      relations: { claim: true, technician: true },
-      order: { createdAt: 'DESC' },
-      skip: (query.page - 1) * query.limit,
-      take: query.limit,
-    });
+  // GET /repairs?page=1&limit=10&overdue=true&status=&technicianId=
+  async findAll(query: RepairQueryDto) {
+    const qb = this.repairsRepo
+      .createQueryBuilder('repair')
+      .leftJoinAndSelect('repair.claim', 'claim')
+      .leftJoinAndSelect('repair.technician', 'technician')
+      .orderBy('repair.createdAt', 'DESC')
+      .skip((query.page - 1) * query.limit)
+      .take(query.limit);
+
+    if (query.status) {
+      qb.andWhere('repair.status = :status', { status: query.status });
+    }
+    if (query.technicianId) {
+      qb.andWhere('technician.id = :technicianId', {
+        technicianId: query.technicianId,
+      });
+    }
+    // overdue = not COMPLETED and dueDate before today
+    if (query.overdue === true) {
+      qb.andWhere('repair.status != :done AND repair.dueDate < :today', {
+        done: RepairStatus.COMPLETED,
+        today: today(),
+      });
+    } else if (query.overdue === false) {
+      qb.andWhere(
+        '(repair.status = :done OR repair.dueDate IS NULL OR repair.dueDate >= :today)',
+        { done: RepairStatus.COMPLETED, today: today() },
+      );
+    }
+
+    const [items, total] = await qb.getManyAndCount();
     return paginate(items, total, query);
   }
 
@@ -95,6 +124,7 @@ export class RepairsService {
       technician,
       notes: dto.notes ?? null,
       status: RepairStatus.ASSIGNED,
+      dueDate: daysFromToday(DEFAULT_REPAIR_DAYS),
     });
     const saved = await this.repairsRepo.save(repair);
 
@@ -116,6 +146,10 @@ export class RepairsService {
     if (user.role === Role.TECHNICIAN && dto.technicianId) {
       throw new ForbiddenException('Only an admin can change the technician');
     }
+    // due date o shudhu Admin bodlate pare
+    if (user.role === Role.TECHNICIAN && dto.dueDate) {
+      throw new ForbiddenException('Only an admin can change the due date');
+    }
 
     if (repair.status === RepairStatus.COMPLETED) {
       throw new BadRequestException('A completed repair cannot be changed');
@@ -126,6 +160,9 @@ export class RepairsService {
     }
     if (dto.notes !== undefined) {
       repair.notes = dto.notes;
+    }
+    if (dto.dueDate) {
+      repair.dueDate = dto.dueDate;
     }
     if (dto.status) {
       repair.status = dto.status;

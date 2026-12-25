@@ -16,7 +16,7 @@ import { RepairsService } from './repairs.service';
 import { CreateRepairDto } from './dto/create-repair.dto';
 import { UpdateRepairDto } from './dto/update-repair.dto';
 import { CompleteRepairDto } from './dto/complete-repair.dto';
-import { PaginationDto } from '../common/dto/pagination.dto';
+import { RepairQueryDto } from './dto/repair-query.dto';
 import { ApiPaginated } from '../common/decorators/api-paginated.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { Role } from '../common/enums/role.enum';
@@ -34,9 +34,9 @@ export class RepairsController {
 
   @Get()
   @Roles(Role.ADMIN, Role.TECHNICIAN)
-  @ApiOperation({ summary: 'List repairs with pagination (Admin, Technician)' })
+  @ApiOperation({ summary: 'List repairs, filter by overdue, status or technician (Admin, Technician)' })
   @ApiPaginated('Repairs, newest first')
-  findAll(@Query() query: PaginationDto) {
+  findAll(@Query() query: RepairQueryDto) {
     return this.repairsService.findAll(query);
   }
 
@@ -69,7 +69,7 @@ export class RepairsController {
 
   @Patch(':id')
   @Roles(Role.ADMIN, Role.TECHNICIAN)
-  @ApiOperation({ summary: 'Change technician (Admin), notes or status (Admin, own Technician)' })
+  @ApiOperation({ summary: 'Change technician or due date (Admin), notes or status (Admin, own Technician)' })
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateRepairDto,
