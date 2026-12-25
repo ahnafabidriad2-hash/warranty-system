@@ -10,6 +10,7 @@ import { PartsModule } from './parts/parts.module';
 import { RepairsModule } from './repairs/repairs.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { AuthModule } from './auth/auth.module';
+import { ReportsModule } from './reports/reports.module';
 
 @Module({
   imports: [
@@ -37,6 +38,7 @@ import { AuthModule } from './auth/auth.module';
     RepairsModule,
     FeedbackModule,
     AuthModule,
+    ReportsModule,
   ],
 })
 export class AppModule {}
