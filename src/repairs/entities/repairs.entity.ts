@@ -1,4 +1,5 @@
 import {
+  AfterLoad,
   Column,
   CreateDateColumn,
   Entity,
@@ -11,6 +12,7 @@ import {
 } from 'typeorm';
 import type { Relation } from 'typeorm';
 import { Claims } from '../../claims/entities/claims.entity';
+import { today } from '../../common/date.util';
 import { RepairStatus } from '../../common/enums/repair-status.enum';
 import { Users } from '../../users/entities/users.entity';
 import { RepairParts } from './repair-parts.entity';
@@ -29,6 +31,21 @@ export class Repairs {
   // set when status becomes COMPLETED
   @Column({ type: 'datetime', nullable: true })
   completedAt: Date | null;
+
+  // the repair should be finished by this day
+  @Column({ type: 'date', nullable: true })
+  dueDate: string | null;
+
+  // Not a column: worked out from status and dueDate each time a repair is read.
+  isOverdue?: boolean;
+
+  @AfterLoad()
+  setIsOverdue() {
+    this.isOverdue =
+      this.status !== RepairStatus.COMPLETED &&
+      !!this.dueDate &&
+      this.dueDate < today();
+  }
 
   // one claim = one repair
   @OneToOne(() => Claims, { nullable: false, onDelete: 'RESTRICT' })

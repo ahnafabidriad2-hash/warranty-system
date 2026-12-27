@@ -40,6 +40,18 @@ export class PartsService {
     return paginate(items, total, query);
   }
 
+  async findLowStock(query: PaginationDto) {
+    const [items, total] = await this.partsRepo
+      .createQueryBuilder('part')
+      .where('part.stock < part.minStock')
+      .orderBy('part.stock', 'ASC')
+      .addOrderBy('part.name', 'ASC')
+      .skip((query.page - 1) * query.limit)
+      .take(query.limit)
+      .getManyAndCount();
+    return paginate(items, total, query);
+  }
+
   async findOne(id: string) {
     const part = await this.partsRepo.findOne({ where: { id } });
     if (!part) {

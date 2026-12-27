@@ -1,8 +1,9 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsInt,
   IsNotEmpty,
   IsNumber,
+  IsOptional,
   IsString,
   Min,
 } from 'class-validator';
@@ -22,6 +23,12 @@ export class CreatePartDto {
   @IsInt() 
   @Min(0) 
   stock: number;
+
+  @ApiPropertyOptional({ example: 5, default: 5, minimum: 0 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  minStock?: number;
 
   @ApiProperty({ example: 49.99 })
   @IsNumber({ maxDecimalPlaces: 2 }) 
