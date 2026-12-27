@@ -13,6 +13,7 @@ import { ProductsService } from './products/products.service';
 import { WarrantiesController } from './warranties/warranties.controller';
 import { WarrantiesService } from './warranties/warranties.service';
 import type { AuthenticatedUser } from './common/decorators/current-user.decorator';
+import { ThrottlerModule } from '@nestjs/throttler';
 
 jest.mock('./users/entities/users.entity', () => ({
   Users: class Users {},
@@ -35,7 +36,10 @@ describe('Products and warranties route authorization', () => {
     create: jest.Mock;
     findAll: jest.Mock;
     findForCustomer: jest.Mock;
+    checkPublic: jest.Mock;
     checkValidity: jest.Mock;
+    findExpiring: jest.Mock;
+    verify: jest.Mock;
     findOne: jest.Mock;
     replace: jest.Mock;
     update: jest.Mock;
@@ -64,7 +68,16 @@ describe('Products and warranties route authorization', () => {
       create: jest.fn().mockResolvedValue({}),
       findAll: jest.fn().mockResolvedValue({ data: [], meta: {} }),
       findForCustomer: jest.fn().mockResolvedValue({ data: [], meta: {} }),
+      checkPublic: jest.fn().mockResolvedValue({
+        productName: 'Phone',
+        brand: 'Example',
+        status: 'ACTIVE',
+        expiryDate: '2999-12-31',
+        expired: false,
+      }),
       checkValidity: jest.fn().mockResolvedValue({ isValid: true }),
+      findExpiring: jest.fn().mockResolvedValue({ data: [], meta: {} }),
+      verify: jest.fn().mockResolvedValue({}),
       findOne: jest.fn().mockResolvedValue({}),
       replace: jest.fn().mockResolvedValue({}),
       update: jest.fn().mockResolvedValue({}),
@@ -72,7 +85,11 @@ describe('Products and warranties route authorization', () => {
     };
 
     const moduleRef = await Test.createTestingModule({
-      imports: [PassportModule, JwtModule.register({ secret })],
+      imports: [
+        PassportModule,
+        JwtModule.register({ secret }),
+        ThrottlerModule.forRoot([{ ttl: 60_000, limit: 10 }]),
+      ],
       controllers: [ProductsController, WarrantiesController],
       providers: [
         JwtStrategy,
@@ -161,11 +178,19 @@ describe('Products and warranties route authorization', () => {
     );
   });
 
-  it('requires an admin to read the unfiltered warranty list', async () => {
+  it('allows public warranty lookup without authentication', async () => {
+    await request(app.getHttpServer())
+      .get('/warranties/check?serial=SN-2026-001')
+      .expect(200);
+
+    expect(warrantiesService.checkPublic).toHaveBeenCalledWith('SN-2026-001');
+  });
+
+  it('allows sellers to read their warranty list and allows admins to read all', async () => {
     await request(app.getHttpServer())
       .get('/warranties')
       .set('Authorization', `Bearer ${await token(Role.SELLER)}`)
-      .expect(403);
+      .expect(200);
 
     await request(app.getHttpServer())
       .get('/warranties')
