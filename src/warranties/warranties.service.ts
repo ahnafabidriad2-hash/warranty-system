@@ -1,18 +1,26 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { QueryFailedError, Repository } from 'typeorm';
+import { Brackets, QueryFailedError, Repository } from 'typeorm';
 import { PaginationDto, paginate } from '../common/dto/pagination.dto';
 import { Role } from '../common/enums/role.enum';
+import { WarrantyRegisteredBy } from '../common/enums/warranty-registered-by.enum';
+import { WarrantyStatus } from '../common/enums/warranty-status.enum';
 import { Products } from '../products/entities/products.entity';
 import { Users } from '../users/entities/users.entity';
 import { CreateWarrantyDto } from './dto/create-warranty.dto';
 import { UpdateWarrantyDto } from './dto/update-warranty.dto';
 import { Warranties } from './entities/warranties.entity';
+import type { AuthenticatedUser } from '../common/decorators/current-user.decorator';
+import { WarrantyQueryDto } from './dto/warranty-query.dto';
+import { VerifyWarrantyDto } from './dto/verify-warranty.dto';
+import { ExpiringWarrantiesQueryDto } from './dto/expiring-warranties-query.dto';
+import { daysFromToday, today } from '../common/date.util';
 
 @Injectable()
 export class WarrantiesService {
@@ -40,6 +48,10 @@ export class WarrantiesService {
           dto.purchaseDate,
           product.warrantyMonths,
         ),
+        status: WarrantyStatus.ACTIVE,
+        registeredBy: WarrantyRegisteredBy.SELLER,
+        receiptUrl: null,
+        rejectionReason: null,
         product,
         customer,
         seller,
@@ -47,16 +59,51 @@ export class WarrantiesService {
     );
   }
 
-  async findAll(pagination: PaginationDto) {
-    const [warranties, total] = await this.warrantiesRepo.findAndCount({
-      where: { isActive: true },
-      relations: { product: true, customer: true, seller: true },
-      order: { createdAt: 'DESC' },
-      skip: (pagination.page - 1) * pagination.limit,
-      take: pagination.limit,
-    });
+  async findAll(query: WarrantyQueryDto, user: AuthenticatedUser) {
+    const qb = this.warrantiesRepo
+      .createQueryBuilder('warranty')
+      .leftJoinAndSelect('warranty.product', 'product')
+      .leftJoinAndSelect('warranty.customer', 'customer')
+      .leftJoinAndSelect('warranty.seller', 'seller')
+      .where('warranty.isActive = :isActive', { isActive: true });
 
-    return paginate(warranties, total, pagination);
+    if (user.role === Role.SELLER) {
+      qb.andWhere('seller.id = :sellerId', { sellerId: user.id });
+    }
+    if (query.status) {
+      qb.andWhere('warranty.status = :status', { status: query.status });
+    }
+    if (query.search) {
+      qb.andWhere(
+        new Brackets((where) => {
+          where
+            .where('LOWER(warranty.serialNumber) LIKE LOWER(:search)', {
+              search: `%${query.search}%`,
+            })
+            .orWhere('LOWER(product.name) LIKE LOWER(:search)', {
+              search: `%${query.search}%`,
+            })
+            .orWhere('LOWER(product.brand) LIKE LOWER(:search)', {
+              search: `%${query.search}%`,
+            });
+        }),
+      );
+    }
+
+    const sort = query.sort ?? '-createdAt';
+    const descending = sort.startsWith('-');
+    const field = descending ? sort.slice(1) : sort;
+    const allowedFields: Record<string, string> = {
+      serialNumber: 'warranty.serialNumber',
+      purchaseDate: 'warranty.purchaseDate',
+      expiryDate: 'warranty.expiryDate',
+      createdAt: 'warranty.createdAt',
+    };
+    qb.orderBy(allowedFields[field], descending ? 'DESC' : 'ASC');
+
+    qb.skip((query.page - 1) * query.limit).take(query.limit);
+    const [warranties, total] = await qb.getManyAndCount();
+    return paginate(warranties, total, query);
   }
 
   async findForCustomer(customerId: string, pagination: PaginationDto) {
@@ -70,6 +117,91 @@ export class WarrantiesService {
     });
 
     return paginate(warranties, total, pagination);
+  }
+
+  async checkPublic(serial: string) {
+    const warranty = await this.warrantiesRepo.findOne({
+      where: { serialNumber: serial, isActive: true },
+      relations: { product: true },
+    });
+    if (!warranty) {
+      throw new NotFoundException(`Warranty with serial ${serial} not found`);
+    }
+
+    return {
+      productName: warranty.product.name,
+      brand: warranty.product.brand,
+      status: warranty.status,
+      expiryDate: warranty.expiryDate,
+      expired: warranty.expiryDate < today(),
+    };
+  }
+
+  async verify(
+    id: string,
+    dto: VerifyWarrantyDto,
+    user: AuthenticatedUser,
+  ): Promise<Warranties> {
+    const warranty = await this.findOne(id);
+
+    if (user.role === Role.SELLER && warranty.seller.id !== user.id) {
+      throw new ForbiddenException(
+        'Sellers can only verify warranties registered by them',
+      );
+    }
+    if (warranty.status !== WarrantyStatus.PENDING_VERIFICATION) {
+      throw new BadRequestException(
+        'Only pending warranty registrations can be verified',
+      );
+    }
+
+    warranty.status = dto.approve
+      ? WarrantyStatus.ACTIVE
+      : WarrantyStatus.REJECTED;
+    warranty.rejectionReason = dto.approve ? null : (dto.reason ?? null);
+    return this.save(warranty);
+  }
+
+  async findExpiring(
+    query: ExpiringWarrantiesQueryDto,
+    user: AuthenticatedUser,
+  ) {
+    const qb = this.warrantiesRepo
+      .createQueryBuilder('warranty')
+      .leftJoinAndSelect('warranty.product', 'product')
+      .leftJoinAndSelect('warranty.customer', 'customer')
+      .leftJoinAndSelect('warranty.seller', 'seller')
+      .where('warranty.isActive = :isActive', { isActive: true })
+      .andWhere('warranty.status = :status', {
+        status: WarrantyStatus.ACTIVE,
+      })
+      .andWhere('warranty.expiryDate >= :today', { today: today() })
+      .andWhere('warranty.expiryDate <= :through', {
+        through: daysFromToday(query.days),
+      });
+
+    if (user.role === Role.SELLER) {
+      qb.andWhere('seller.id = :sellerId', { sellerId: user.id });
+    }
+
+    qb.orderBy('warranty.expiryDate', 'ASC')
+      .addOrderBy('warranty.createdAt', 'DESC')
+      .skip((query.page - 1) * query.limit)
+      .take(query.limit);
+    const [warranties, total] = await qb.getManyAndCount();
+    return paginate(warranties, total, query);
+  }
+
+  async findExpiringOn(date: string): Promise<Warranties[]> {
+    return this.warrantiesRepo.find({
+      where: {
+        isActive: true,
+        status: WarrantyStatus.ACTIVE,
+        expiryDate: date,
+      },
+      relations: { product: true, customer: true, seller: true },
+      order: { expiryDate: 'ASC', createdAt: 'DESC' },
+    });
   }
 
   async checkValidity(id: string) {

@@ -32,6 +32,7 @@ describe('ProductsService ownership', () => {
     create: jest.Mock;
     findOne: jest.Mock;
     save: jest.Mock;
+    createQueryBuilder: jest.Mock;
   };
   let categoriesRepo: { findOneBy: jest.Mock };
   let usersRepo: { findOneBy: jest.Mock };
@@ -41,6 +42,7 @@ describe('ProductsService ownership', () => {
       create: jest.fn((values: Partial<Products>) => values as Products),
       findOne: jest.fn(),
       save: jest.fn((product: Products) => Promise.resolve(product)),
+      createQueryBuilder: jest.fn(),
     };
     categoriesRepo = {
       findOneBy: jest.fn().mockResolvedValue({ id: categoryId }),

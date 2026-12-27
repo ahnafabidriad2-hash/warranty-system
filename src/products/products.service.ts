@@ -5,15 +5,16 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Brackets, Repository } from 'typeorm';
 import { Categories } from '../categories/entities/categories.entity';
-import { PaginationDto, paginate } from '../common/dto/pagination.dto';
+import { paginate } from '../common/dto/pagination.dto';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator';
 import { Role } from '../common/enums/role.enum';
 import { Users } from '../users/entities/users.entity';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { Products } from './entities/products.entity';
+import { ProductQueryDto } from './dto/product-query.dto';
 
 @Injectable()
 export class ProductsService {
@@ -44,16 +45,45 @@ export class ProductsService {
     return this.productsRepo.save(product);
   }
 
-  async findAll(pagination: PaginationDto) {
-    const [products, total] = await this.productsRepo.findAndCount({
-      where: { isActive: true },
-      relations: { category: true, seller: true },
-      order: { createdAt: 'DESC' },
-      skip: (pagination.page - 1) * pagination.limit,
-      take: pagination.limit,
-    });
+  async findAll(query: ProductQueryDto) {
+    const qb = this.productsRepo
+      .createQueryBuilder('product')
+      .leftJoinAndSelect('product.category', 'category')
+      .leftJoinAndSelect('product.seller', 'seller')
+      .where('product.isActive = :isActive', { isActive: true });
 
-    return paginate(products, total, pagination);
+    if (query.search) {
+      qb.andWhere(
+        new Brackets((where) => {
+          where
+            .where('LOWER(product.name) LIKE LOWER(:search)', {
+              search: `%${query.search}%`,
+            })
+            .orWhere('LOWER(product.brand) LIKE LOWER(:search)', {
+              search: `%${query.search}%`,
+            });
+        }),
+      );
+    }
+    if (query.categoryId) {
+      qb.andWhere('category.id = :categoryId', {
+        categoryId: query.categoryId,
+      });
+    }
+
+    const sort = query.sort ?? '-createdAt';
+    const descending = sort.startsWith('-');
+    const field = descending ? sort.slice(1) : sort;
+    const allowedFields: Record<string, string> = {
+      name: 'product.name',
+      createdAt: 'product.createdAt',
+      warrantyMonths: 'product.warrantyMonths',
+    };
+    qb.orderBy(allowedFields[field], descending ? 'DESC' : 'ASC');
+
+    qb.skip((query.page - 1) * query.limit).take(query.limit);
+    const [products, total] = await qb.getManyAndCount();
+    return paginate(products, total, query);
   }
 
   async findOne(id: string): Promise<Products> {

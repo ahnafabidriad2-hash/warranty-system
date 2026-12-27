@@ -25,7 +25,6 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
-import { PaginationDto } from '../common/dto/pagination.dto';
 import { Role } from '../common/enums/role.enum';
 import { CreateProductDto } from './dto/create-product.dto';
 import {
@@ -33,6 +32,7 @@ import {
   ProductResponseDto,
 } from './dto/product-response.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { ProductQueryDto } from './dto/product-query.dto';
 import { ProductsService } from './products.service';
 
 @ApiTags('Products')
@@ -71,13 +71,16 @@ export class ProductsController {
   @ApiOperation({ summary: 'List active products' })
   @ApiQuery({ name: 'page', required: false, type: Number, example: 1 })
   @ApiQuery({ name: 'limit', required: false, type: Number, example: 10 })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'categoryId', required: false, type: String })
+  @ApiQuery({ name: 'sort', required: false, type: String })
   @ApiResponse({
     status: 200,
     description: 'Paginated active products',
     type: ProductListResponseDto,
   })
-  findAll(@Query() pagination: PaginationDto) {
-    return this.productsService.findAll(pagination);
+  findAll(@Query() query: ProductQueryDto) {
+    return this.productsService.findAll(query);
   }
 
   @Get(':id')
