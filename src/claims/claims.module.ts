@@ -6,6 +6,8 @@ import { Warranties } from '../warranties/entities/warranties.entity';
 import { ClaimAttachmentsService } from './claim-attachments.service';
 import { ClaimsController } from './claims.controller';
 import { ClaimsService } from './claims.service';
+import { CustomerDashboardController } from './customer-dashboard.controller';
+import { CustomerDashboardService } from './customer-dashboard.service';
 import { ClaimAttachments } from './entities/claim-attachments.entity';
 import { Claims } from './entities/claims.entity';
 
@@ -18,8 +20,8 @@ import { Claims } from './entities/claims.entity';
     // timeline likhar jonno
     ClaimHistoryModule,
   ],
-  controllers: [ClaimsController],
-  providers: [ClaimsService, ClaimAttachmentsService],
+  controllers: [ClaimsController, CustomerDashboardController],
+  providers: [ClaimsService, ClaimAttachmentsService, CustomerDashboardService],
   exports: [TypeOrmModule],
 })
 export class ClaimsModule {}
