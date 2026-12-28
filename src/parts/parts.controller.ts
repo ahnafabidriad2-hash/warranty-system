@@ -8,6 +8,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { PaginationDto } from '../common/dto/pagination.dto';
 import { Role } from '../common/enums/role.enum';
 import { CreatePartDto } from './dto/create-part.dto';
+import { QueryPartsDto } from './dto/query-parts.dto';
 import { UpdatePartDto } from './dto/update-part.dto';
 import { PartsService } from './parts.service';
 
@@ -24,9 +25,11 @@ export class PartsController {
     return this.partsService.create(dto);
   }
 
-  @Get() 
+   @Get() 
   @Roles(Role.ADMIN, Role.TECHNICIAN)
-  findAll(@Query() query: PaginationDto) {
+  @ApiOperation({ summary: 'List parts, search by name or sku' })
+  @ApiPaginated('Parts, newest first')
+  findAll(@Query() query: QueryPartsDto) {
     return this.partsService.findAll(query);
   }
 
