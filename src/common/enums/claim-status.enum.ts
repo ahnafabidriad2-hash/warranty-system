@@ -4,4 +4,5 @@ export enum ClaimStatus {
   REJECTED = 'REJECTED',
   IN_REPAIR = 'IN_REPAIR',
   RESOLVED = 'RESOLVED',
+  CANCELLED = 'CANCELLED',
 }
