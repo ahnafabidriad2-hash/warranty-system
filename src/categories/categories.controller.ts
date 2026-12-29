@@ -15,7 +15,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Public } from '../common/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
-import { PaginationDto } from '../common/dto/pagination.dto';
+import { CategoryQueryDto } from './dto/category-query.dto';
 import { Role } from '../common/enums/role.enum';
 import { CategoriesService } from './categories.service';
 import { CreateCategoryDto } from './dto/create-category.dto';
@@ -30,7 +30,7 @@ export class CategoriesController {
   @Get()
   @Public()
   @ApiOperation({ summary: 'List categories (public)' })
-  findAll(@Query() pagination: PaginationDto) {
+  findAll(@Query() pagination: CategoryQueryDto) {
     return this.categoriesService.findAll(pagination);
   }
 

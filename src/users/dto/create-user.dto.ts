@@ -1,8 +1,9 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsEmail,
   IsEnum,
   IsNotEmpty,
+  IsOptional,
   IsString,
   MaxLength,
   MinLength,
@@ -30,4 +31,10 @@ export class CreateUserDto {
   @ApiProperty({ enum: Role, example: Role.SELLER })
   @IsEnum(Role)
   role: Role;
+
+  @ApiPropertyOptional({ example: '01712345678' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  phone?: string;
 }

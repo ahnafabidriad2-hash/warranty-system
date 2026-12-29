@@ -11,6 +11,6 @@ import { ThrottlerGuard } from '@nestjs/throttler';
   imports: [TypeOrmModule.forFeature([Warranties, Products, Users])],
   controllers: [WarrantiesController],
   providers: [WarrantiesService, ThrottlerGuard],
-  exports: [TypeOrmModule],
+   exports: [TypeOrmModule, WarrantiesService],
 })
 export class WarrantiesModule {}
