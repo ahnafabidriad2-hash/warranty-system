@@ -1,3 +1,5 @@
+import { ServeStaticModule } from '@nestjs/serve-static';
+import { getUploadDir } from './common/upload/upload.config';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -38,6 +40,18 @@ import { RemindersModule } from './reminders/reminders.module';
       }),
     }),
     DashboardModule,
+  
+    ServeStaticModule.forRootAsync({
+      useFactory: () => [
+        {
+          rootPath: getUploadDir(),
+          serveRoot: '/uploads',
+        
+          exclude: ['/uploads/{*any}'],
+          serveStaticOptions: { index: false },
+        },
+      ],
+    }),
     UsersModule,
     CategoriesModule,
     ProductsModule,

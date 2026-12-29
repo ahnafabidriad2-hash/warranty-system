@@ -4,8 +4,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Like, Repository } from 'typeorm';
 import { PaginationDto, paginate } from '../common/dto/pagination.dto';
+import { likePattern } from '../common/search.util';
+import { QueryPartsDto } from './dto/query-parts.dto';
 import { RepairParts } from '../repairs/entities/repair-parts.entity';
 import { CreatePartDto } from './dto/create-part.dto';
 import { UpdatePartDto } from './dto/update-part.dto';
@@ -31,8 +33,10 @@ export class PartsService {
     return this.partsRepo.save(part);
   }
 
-  async findAll(query: PaginationDto) {
+  async findAll(query: QueryPartsDto) {
+    const pattern = query.search ? likePattern(query.search) : undefined;
     const [items, total] = await this.partsRepo.findAndCount({
+      where: pattern ? [{ name: Like(pattern) }, { sku: Like(pattern) }] : {},
       skip: (query.page - 1) * query.limit,
       take: query.limit,
       order: { createdAt: 'DESC' },
