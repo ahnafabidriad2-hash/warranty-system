@@ -3,6 +3,7 @@ import { getUploadDir } from './common/upload/upload.config';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { DashboardModule } from './dashboard/dashboard.module';
 import { UsersModule } from './users/users.module';
 import { CategoriesModule } from './categories/categories.module';
 import { ProductsModule } from './products/products.module';
@@ -12,10 +13,18 @@ import { PartsModule } from './parts/parts.module';
 import { RepairsModule } from './repairs/repairs.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { AuthModule } from './auth/auth.module';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { ReportsModule } from './reports/reports.module';
+import { ScheduleModule } from '@nestjs/schedule';
+import { MailModule } from './mail/mail.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { RemindersModule } from './reminders/reminders.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 10 }]),
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
@@ -30,18 +39,17 @@ import { AuthModule } from './auth/auth.module';
         synchronize: true,
       }),
     }),
-  
     ServeStaticModule.forRootAsync({
       useFactory: () => [
         {
           rootPath: getUploadDir(),
           serveRoot: '/uploads',
-        
           exclude: ['/uploads/{*any}'],
           serveStaticOptions: { index: false },
         },
       ],
     }),
+    DashboardModule,
     UsersModule,
     CategoriesModule,
     ProductsModule,
@@ -51,6 +59,10 @@ import { AuthModule } from './auth/auth.module';
     RepairsModule,
     FeedbackModule,
     AuthModule,
+    ReportsModule,
+    MailModule,
+    NotificationsModule,
+    RemindersModule,
   ],
 })
 export class AppModule {}
