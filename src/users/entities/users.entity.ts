@@ -5,7 +5,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { Role } from '../../common/enums/role.enum.js';
+import { Role } from '../../common/enums/role.enum';
 
 @Entity('users')
 export class Users {
@@ -18,6 +18,9 @@ export class Users {
   @Column({ type: 'varchar', length: 150, unique: true })
   email: string;
 
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  phone: string | null;
+  
   @Column({ type: 'varchar', length: 100, select: false })
   password: string;
 

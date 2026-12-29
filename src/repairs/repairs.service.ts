@@ -1,7 +1,9 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -14,13 +16,23 @@ import { Parts } from '../parts/entities/parts.entity';
 import { CreateRepairDto } from './dto/create-repair.dto';
 import { UpdateRepairDto } from './dto/update-repair.dto';
 import { CompleteRepairDto } from './dto/complete-repair.dto';
+import { RepairQueryDto } from './dto/repair-query.dto';
 import { PaginationDto, paginate } from '../common/dto/pagination.dto';
+import { daysFromToday, today } from '../common/date.util';
 import { ClaimStatus } from '../common/enums/claim-status.enum';
+import { NotificationType } from '../common/enums/notification-type.enum';
 import { RepairStatus } from '../common/enums/repair-status.enum';
 import { Role } from '../common/enums/role.enum';
+import { NotificationsService } from '../notifications/notifications.service';
+import type { AuthenticatedUser } from '../common/decorators/current-user.decorator';
+
+// a new repair is due this many days after it is created
+const DEFAULT_REPAIR_DAYS = 7;
 
 @Injectable()
 export class RepairsService {
+  private readonly logger = new Logger(RepairsService.name);
+
   constructor(
     @InjectRepository(Repairs)
     private readonly repairsRepo: Repository<Repairs>,
@@ -29,14 +41,61 @@ export class RepairsService {
     @InjectRepository(Users)
     private readonly usersRepo: Repository<Users>,
     // DataSource holo pura database connection. Transaction shuru korte eta lage.
-    // TypeOrmModule nijei eta dey, forFeature e dite hoy na.
     private readonly dataSource: DataSource,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
-  // GET /repairs?page=1&limit=10
-  async findAll(query: PaginationDto) {
+  // GET /repairs?page=1&limit=10&overdue=true&status=&technicianId=
+  async findAll(query: RepairQueryDto) {
+    const qb = this.repairsRepo
+      .createQueryBuilder('repair')
+      .leftJoinAndSelect('repair.claim', 'claim')
+      .leftJoinAndSelect('repair.technician', 'technician')
+      .orderBy('repair.createdAt', 'DESC')
+      .skip((query.page - 1) * query.limit)
+      .take(query.limit);
+
+    if (query.status) {
+      qb.andWhere('repair.status = :status', { status: query.status });
+    }
+    if (query.technicianId) {
+      qb.andWhere('technician.id = :technicianId', {
+        technicianId: query.technicianId,
+      });
+    }
+    // overdue = not COMPLETED and dueDate before today
+    if (query.overdue === true) {
+      qb.andWhere('repair.status != :done AND repair.dueDate < :today', {
+        done: RepairStatus.COMPLETED,
+        today: today(),
+      });
+    } else if (query.overdue === false) {
+      qb.andWhere(
+        '(repair.status = :done OR repair.dueDate IS NULL OR repair.dueDate >= :today)',
+        { done: RepairStatus.COMPLETED, today: today() },
+      );
+    }
+
+    const [items, total] = await qb.getManyAndCount();
+    return paginate(items, total, query);
+  }
+
+  // GET /repairs/mine (Customer)
+  // Technician notes and staff details are left out on purpose.
+  // feedback is null until the customer has given it.
+  async findForCustomer(customerId: string, query: PaginationDto) {
     const [items, total] = await this.repairsRepo.findAndCount({
-      relations: { claim: true, technician: true },
+      select: {
+        id: true,
+        status: true,
+        dueDate: true,
+        completedAt: true,
+        createdAt: true,
+        claim: { id: true, issueDescription: true, status: true },
+        feedback: { id: true, rating: true },
+      },
+      relations: { claim: true, feedback: true },
+      where: { claim: { warranty: { customer: { id: customerId } } } },
       order: { createdAt: 'DESC' },
       skip: (query.page - 1) * query.limit,
       take: query.limit,
@@ -49,7 +108,8 @@ export class RepairsService {
     const repair = await this.repairsRepo.findOne({
       where: { id },
       relations: {
-        claim: true,
+        // the technician must see which product to repair
+        claim: { warranty: { product: true } },
         technician: true,
         repairParts: { part: true },
       },
@@ -60,7 +120,7 @@ export class RepairsService {
     return repair;
   }
 
-  // POST /repairs
+  // POST /repairs (Admin), also called by ClaimsService for PATCH /claims/:id/assign
   async create(dto: CreateRepairDto) {
     // 1. the claim must exist
     const claim = await this.claimsRepo.findOne({ where: { id: dto.claimId } });
@@ -94,6 +154,7 @@ export class RepairsService {
       technician,
       notes: dto.notes ?? null,
       status: RepairStatus.ASSIGNED,
+      dueDate: daysFromToday(DEFAULT_REPAIR_DAYS),
     });
     const saved = await this.repairsRepo.save(repair);
 
@@ -104,8 +165,21 @@ export class RepairsService {
   }
 
   // PATCH /repairs/:id
-  async update(id: string, dto: UpdateRepairDto) {
+  async update(id: string, dto: UpdateRepairDto, user: AuthenticatedUser) {
     const repair = await this.findOne(id);
+
+    // technician shudhu nijer repair bodlate pare
+    if (user.role === Role.TECHNICIAN && repair.technician.id !== user.id) {
+      throw new ForbiddenException('This repair is assigned to another technician');
+    }
+    // technician bodlano shudhu Admin er kaj
+    if (user.role === Role.TECHNICIAN && dto.technicianId) {
+      throw new ForbiddenException('Only an admin can change the technician');
+    }
+    // due date o shudhu Admin bodlate pare
+    if (user.role === Role.TECHNICIAN && dto.dueDate) {
+      throw new ForbiddenException('Only an admin can change the due date');
+    }
 
     if (repair.status === RepairStatus.COMPLETED) {
       throw new BadRequestException('A completed repair cannot be changed');
@@ -117,6 +191,9 @@ export class RepairsService {
     if (dto.notes !== undefined) {
       repair.notes = dto.notes;
     }
+    if (dto.dueDate) {
+      repair.dueDate = dto.dueDate;
+    }
     if (dto.status) {
       repair.status = dto.status;
     }
@@ -126,36 +203,39 @@ export class RepairsService {
   }
 
   // POST /repairs/:id/complete  (THE TRANSACTION)
-  async complete(id: string, dto: CompleteRepairDto) {
-    // dataSource.transaction er bhitorer shob kaj ekta packet.
+  async complete(id: string, dto: CompleteRepairDto, user: AuthenticatedUser) {
+    // dataSource.transaction(...) er bhitorer shob kaj ekta packet.
     // Bhitore kothao throw hole MySQL shob change ferot dey (rollback).
-    // Shob shesh hole tobei save hoy (commit).
     await this.dataSource.transaction(async (manager) => {
       // Bhitore this.repairsRepo na, shudhu "manager" use korte hobe.
-      // manager diye korle tobei kaj ta transaction er bhitore pore.
 
       // 1. repair ache?
       const repair = await manager.findOne(Repairs, {
         where: { id },
-        relations: { claim: true },
+        relations: { claim: true, technician: true },
       });
       if (!repair) {
         throw new NotFoundException('Repair ' + id + ' not found');
       }
 
-      // 2. already complete?
+      // 2. shudhu je technician ke assign kora, se-i complete korte pare
+      if (repair.technician.id !== user.id) {
+        throw new ForbiddenException('This repair is assigned to another technician');
+      }
+
+      // 3. already complete?
       if (repair.status === RepairStatus.COMPLETED) {
         throw new BadRequestException('This repair is already completed');
       }
 
-      // 3. claim IN_REPAIR e thakte hobe
+      // 4. claim IN_REPAIR e thakte hobe
       if (repair.claim.status !== ClaimStatus.IN_REPAIR) {
         throw new BadRequestException(
           'The claim must be IN_REPAIR (this one is ' + repair.claim.status + ')',
         );
       }
 
-      // 4. protiti part: ache kina, stock ache kina, stock komao, usage save
+      // 5. protiti part: ache kina, stock ache kina, stock komao, usage save
       for (const item of dto.parts) {
         const part = await manager.findOne(Parts, { where: { id: item.partId } });
         if (!part) {
@@ -185,7 +265,7 @@ export class RepairsService {
         await manager.save(used);
       }
 
-      // 5. repair COMPLETED
+      // 6. repair COMPLETED
       repair.status = RepairStatus.COMPLETED;
       repair.completedAt = new Date();
       if (dto.notes !== undefined) {
@@ -193,10 +273,13 @@ export class RepairsService {
       }
       await manager.save(repair);
 
-      // 6. claim RESOLVED
+      // 7. claim RESOLVED
       repair.claim.status = ClaimStatus.RESOLVED;
       await manager.save(repair.claim);
     });
+
+    // Not awaited: a slow mail server must not delay the technician's response.
+    void this.notifyCompleted(id);
 
     // transaction shesh (commit hoye geche), ekhon parts shoho ferot dao
     return this.findOne(id);
@@ -216,6 +299,44 @@ export class RepairsService {
 
     await this.repairsRepo.remove(repair);
     return { message: 'Repair ' + id + ' deleted' };
+  }
+
+  // Runs after the commit. A failed notification is only logged, because the repair is already done.
+  private async notifyCompleted(id: string) {
+    try {
+      const repair = await this.repairsRepo.findOneOrFail({
+        where: { id },
+        relations: {
+          claim: { warranty: { customer: true, product: true } },
+          repairParts: { part: true },
+        },
+      });
+      const { claim } = repair;
+
+      await this.notificationsService.notify(
+        claim.warranty.customer.id,
+        NotificationType.CLAIM_STATUS,
+        'Your claim is resolved',
+        `The repair of your ${claim.warranty.product.name} (serial ${claim.warranty.serialNumber}) is finished.`,
+        `/claims/${claim.id}`,
+      );
+
+      for (const { part } of repair.repairParts) {
+        if (part.stock < part.minStock) {
+          await this.notificationsService.notifyRole(
+            Role.ADMIN,
+            NotificationType.LOW_STOCK,
+            'Low stock',
+            `${part.name} (${part.sku}) has ${part.stock} left. The minimum is ${part.minStock}.`,
+            '/parts/low-stock',
+          );
+        }
+      }
+    } catch (error) {
+      this.logger.error(
+        `Notifications for repair ${id} failed: ${(error as Error).message}`,
+      );
+    }
   }
 
   // helper used by create and update

@@ -20,6 +20,10 @@ export class Parts {
   @Column({ type: 'int', default: 0 })
   stock: number;
 
+  // below this the part counts as low stock
+  @Column({ type: 'int', default: 5 })
+  minStock: number;
+
   @Column({
     type: 'decimal',
     precision: 10,

@@ -5,11 +5,12 @@ import { Users } from '../users/entities/users.entity';
 import { Warranties } from './entities/warranties.entity';
 import { WarrantiesController } from './warranties.controller';
 import { WarrantiesService } from './warranties.service';
+import { ThrottlerGuard } from '@nestjs/throttler';
 
 @Module({
   imports: [TypeOrmModule.forFeature([Warranties, Products, Users])],
   controllers: [WarrantiesController],
-  providers: [WarrantiesService],
-  exports: [TypeOrmModule],
+  providers: [WarrantiesService, ThrottlerGuard],
+   exports: [TypeOrmModule, WarrantiesService],
 })
 export class WarrantiesModule {}

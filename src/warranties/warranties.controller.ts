@@ -9,30 +9,48 @@ import {
   Post,
   Put,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import {
+  ApiBearerAuth,
   ApiOperation,
   ApiParam,
   ApiQuery,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import type { AuthenticatedUser } from '../common/decorators/current-user.decorator';
+import { Roles } from '../common/decorators/roles.decorator';
 import { PaginationDto } from '../common/dto/pagination.dto';
+import { Role } from '../common/enums/role.enum';
 import { CreateWarrantyDto } from './dto/create-warranty.dto';
 import { UpdateWarrantyDto } from './dto/update-warranty.dto';
+import { WarrantyQueryDto } from './dto/warranty-query.dto';
 import {
   WarrantyListResponseDto,
   WarrantyResponseDto,
   WarrantyValidityResponseDto,
 } from './dto/warranty-response.dto';
 import { WarrantiesService } from './warranties.service';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { Public } from '../common/decorators/public.decorator';
+import { PublicWarrantyQueryDto } from './dto/public-warranty-query.dto';
+import { VerifyWarrantyDto } from './dto/verify-warranty.dto';
+import { ExpiringWarrantiesQueryDto } from './dto/expiring-warranties-query.dto';
+import { PublicWarrantyCheckDto } from './dto/warranty-response.dto';
 
 @ApiTags('Warranties')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('warranties')
 export class WarrantiesController {
   constructor(private readonly warrantiesService: WarrantiesService) {}
 
   @Post()
+  @Roles(Role.SELLER, Role.ADMIN)
   @ApiOperation({ summary: 'Register a warranty' })
   @ApiResponse({
     status: 201,
@@ -56,21 +74,69 @@ export class WarrantiesController {
   }
 
   @Get()
+  @Roles(Role.SELLER, Role.ADMIN)
   @ApiOperation({ summary: 'List warranties' })
   @ApiQuery({ name: 'page', required: false, type: Number, example: 1 })
   @ApiQuery({ name: 'limit', required: false, type: Number, example: 10 })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    enum: ['PENDING_VERIFICATION', 'ACTIVE', 'REJECTED'],
+  })
+  @ApiQuery({ name: 'sort', required: false, type: String })
   @ApiResponse({
     status: 200,
     description: 'Paginated warranties',
     type: WarrantyListResponseDto,
   })
-  findAll(@Query() pagination: PaginationDto) {
-    return this.warrantiesService.findAll(pagination);
+  findAll(
+    @Query() query: WarrantyQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.warrantiesService.findAll(query, user);
   }
 
-  @Get('customer/:customerId')
-  @ApiOperation({ summary: 'List active warranties for a customer' })
-  @ApiParam({ name: 'customerId', format: 'uuid' })
+  @Get('check')
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @UseGuards(ThrottlerGuard)
+  @ApiOperation({ summary: 'Public warranty check by serial number' })
+  @ApiQuery({ name: 'serial', required: true, type: String })
+  @ApiResponse({
+    status: 200,
+    description: 'Public warranty details',
+    type: PublicWarrantyCheckDto,
+  })
+  @ApiResponse({ status: 404, description: 'Serial number not found' })
+  @ApiResponse({ status: 429, description: 'Too many requests' })
+  checkPublic(@Query() query: PublicWarrantyQueryDto) {
+    return this.warrantiesService.checkPublic(query.serial);
+  }
+
+  @Get('expiring')
+  @Roles(Role.SELLER, Role.ADMIN)
+  @ApiOperation({ summary: 'List warranties expiring within a date range' })
+  @ApiQuery({ name: 'days', required: false, type: Number, example: 30 })
+  @ApiQuery({ name: 'page', required: false, type: Number, example: 1 })
+  @ApiQuery({ name: 'limit', required: false, type: Number, example: 10 })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated expiring warranties',
+    type: WarrantyListResponseDto,
+  })
+  findExpiring(
+    @Query() query: ExpiringWarrantiesQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.warrantiesService.findExpiring(query, user);
+  }
+
+  @Get('customer')
+  @Roles(Role.CUSTOMER)
+  @ApiOperation({
+    summary: 'List active warranties for the authenticated customer',
+  })
   @ApiQuery({ name: 'page', required: false, type: Number, example: 1 })
   @ApiQuery({ name: 'limit', required: false, type: Number, example: 10 })
   @ApiResponse({
@@ -78,19 +144,43 @@ export class WarrantiesController {
     description: 'Paginated active warranties for the customer',
     type: WarrantyListResponseDto,
   })
+  @ApiResponse({ status: 401, description: 'Authentication required' })
   @ApiResponse({
-    status: 400,
-    description: 'The customer id is not a valid UUID',
+    status: 403,
+    description: 'Only customers may access this endpoint',
   })
-  @ApiResponse({ status: 404, description: 'Customer not found' })
+  @ApiResponse({ status: 400, description: 'Invalid pagination parameters' })
   findForCustomer(
-    @Param('customerId', new ParseUUIDPipe()) customerId: string,
+    @CurrentUser() user: AuthenticatedUser,
     @Query() pagination: PaginationDto,
   ) {
-    return this.warrantiesService.findForCustomer(customerId, pagination);
+    return this.warrantiesService.findForCustomer(user.id, pagination);
+  }
+
+  @Patch(':id/verify')
+  @Roles(Role.SELLER, Role.ADMIN)
+  @ApiOperation({
+    summary: 'Approve or reject a pending warranty registration',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiResponse({
+    status: 200,
+    description: 'Warranty verification updated',
+    type: WarrantyResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Warranty is not pending' })
+  @ApiResponse({ status: 403, description: 'Seller does not own the warranty' })
+  @ApiResponse({ status: 404, description: 'Warranty not found' })
+  verify(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: VerifyWarrantyDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.warrantiesService.verify(id, dto, user);
   }
 
   @Get(':id/validity')
+  @Roles(Role.ADMIN)
   @ApiOperation({ summary: 'Check whether a warranty is still valid' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({
@@ -105,6 +195,7 @@ export class WarrantiesController {
   }
 
   @Get(':id')
+  @Roles(Role.ADMIN)
   @ApiOperation({
     summary: 'Get a warranty by id, including inactive warranties',
   })
@@ -121,6 +212,7 @@ export class WarrantiesController {
   }
 
   @Put(':id')
+  @Roles(Role.SELLER, Role.ADMIN)
   @ApiOperation({ summary: 'Replace a warranty' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({
@@ -148,6 +240,7 @@ export class WarrantiesController {
   }
 
   @Patch(':id')
+  @Roles(Role.SELLER, Role.ADMIN)
   @ApiOperation({ summary: 'Partially update a warranty' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({
@@ -175,6 +268,7 @@ export class WarrantiesController {
   }
 
   @Delete(':id')
+  @Roles(Role.SELLER, Role.ADMIN)
   @ApiOperation({ summary: 'Deactivate a warranty (soft delete)' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({

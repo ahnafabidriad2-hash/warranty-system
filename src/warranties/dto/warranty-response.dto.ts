@@ -1,4 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { WarrantyRegisteredBy } from '../../common/enums/warranty-registered-by.enum';
+import { WarrantyStatus } from '../../common/enums/warranty-status.enum';
 
 export class WarrantyResponseDto {
   @ApiProperty({ format: 'uuid' })
@@ -15,6 +17,24 @@ export class WarrantyResponseDto {
 
   @ApiProperty({ example: true })
   isActive: boolean;
+
+  @ApiProperty({ enum: WarrantyStatus, example: WarrantyStatus.ACTIVE })
+  status: WarrantyStatus;
+
+  @ApiProperty({
+    nullable: true,
+    example: '/uploads/receipts/receipt.pdf',
+  })
+  receiptUrl: string | null;
+
+  @ApiProperty({ nullable: true, example: null })
+  rejectionReason: string | null;
+
+  @ApiProperty({
+    enum: WarrantyRegisteredBy,
+    example: WarrantyRegisteredBy.SELLER,
+  })
+  registeredBy: WarrantyRegisteredBy;
 
   @ApiProperty({ type: 'object', additionalProperties: true })
   product: Record<string, unknown>;
@@ -57,4 +77,21 @@ export class WarrantyValidityResponseDto {
 
   @ApiProperty({ example: '2027-11-15', format: 'date' })
   expiryDate: string;
+}
+
+export class PublicWarrantyCheckDto {
+  @ApiProperty({ example: 'Smartphone X' })
+  productName: string;
+
+  @ApiProperty({ nullable: true, example: 'Example Brand' })
+  brand: string | null;
+
+  @ApiProperty({ enum: WarrantyStatus, example: WarrantyStatus.ACTIVE })
+  status: WarrantyStatus;
+
+  @ApiProperty({ example: '2027-11-15', format: 'date' })
+  expiryDate: string;
+
+  @ApiProperty({ example: false })
+  expired: boolean;
 }

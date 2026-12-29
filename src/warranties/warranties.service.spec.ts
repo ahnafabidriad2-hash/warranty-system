@@ -1,6 +1,13 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { QueryFailedError, Repository } from 'typeorm';
 import { Role } from '../common/enums/role.enum';
+import { WarrantyRegisteredBy } from '../common/enums/warranty-registered-by.enum';
+import { WarrantyStatus } from '../common/enums/warranty-status.enum';
 import { Products } from '../products/entities/products.entity';
 import { Users } from '../users/entities/users.entity';
 import { CreateWarrantyDto } from './dto/create-warranty.dto';
@@ -29,6 +36,8 @@ describe('WarrantiesService', () => {
     findOne: jest.Mock;
     findAndCount: jest.Mock;
     save: jest.Mock;
+    createQueryBuilder: jest.Mock;
+    find: jest.Mock;
   };
   let productsRepo: {
     findOneBy: jest.Mock;
@@ -43,6 +52,8 @@ describe('WarrantiesService', () => {
       findOne: jest.fn(),
       findAndCount: jest.fn(),
       save: jest.fn(),
+      createQueryBuilder: jest.fn(),
+      find: jest.fn(),
     };
     productsRepo = {
       findOneBy: jest.fn().mockResolvedValue({
@@ -85,6 +96,19 @@ describe('WarrantiesService', () => {
     expect(created.expiryDate).toBe('2024-02-29');
   });
 
+  it('creates seller warranties as active and seller-registered', async () => {
+    warrantiesRepo.save.mockImplementation((warranty: Warranties) =>
+      Promise.resolve(warranty),
+    );
+
+    const created = await service.create(dto);
+
+    expect(created.status).toBe(WarrantyStatus.ACTIVE);
+    expect(created.registeredBy).toBe(WarrantyRegisteredBy.SELLER);
+    expect(created.receiptUrl).toBeNull();
+    expect(created.rejectionReason).toBeNull();
+  });
+
   it('rejects registration for an inactive product', async () => {
     productsRepo.findOneBy.mockResolvedValue({
       id: productId,
@@ -118,6 +142,42 @@ describe('WarrantiesService', () => {
     );
   });
 
+  it('filters a seller warranty list to the seller and requested status', async () => {
+    const qb = {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+    };
+    warrantiesRepo.createQueryBuilder.mockReturnValue(qb);
+
+    await service.findAll(
+      {
+        page: 1,
+        limit: 10,
+        status: WarrantyStatus.PENDING_VERIFICATION,
+        search: 'SN',
+        sort: '-expiryDate',
+      },
+      { id: sellerId, email: 'seller@example.com', role: Role.SELLER },
+    );
+
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      'seller.id = :sellerId',
+      expect.objectContaining({ sellerId }),
+    );
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      'warranty.status = :status',
+      expect.objectContaining({
+        status: WarrantyStatus.PENDING_VERIFICATION,
+      }),
+    );
+    expect(qb.orderBy).toHaveBeenCalledWith('warranty.expiryDate', 'DESC');
+  });
+
   it('reports inactive warranties as invalid', async () => {
     warrantiesRepo.findOne.mockResolvedValue({
       id: '99999999-9999-4999-8999-999999999999',
@@ -141,6 +201,102 @@ describe('WarrantiesService', () => {
     await expect(
       service.checkValidity('99999999-9999-4999-8999-999999999999'),
     ).resolves.toEqual({ isValid: true, expiryDate: today });
+  });
+
+  it('returns only public-safe fields for a known serial', async () => {
+    warrantiesRepo.findOne.mockResolvedValue({
+      serialNumber: 'SN-2026-001',
+      status: WarrantyStatus.ACTIVE,
+      expiryDate: '2999-12-31',
+      product: { name: 'Phone', brand: 'Example' },
+      customer: { id: customerId, email: 'private@example.com' },
+    });
+
+    await expect(service.checkPublic('SN-2026-001')).resolves.toEqual({
+      productName: 'Phone',
+      brand: 'Example',
+      status: WarrantyStatus.ACTIVE,
+      expiryDate: '2999-12-31',
+      expired: false,
+    });
+  });
+
+  it('returns not found for an unknown public serial', async () => {
+    warrantiesRepo.findOne.mockResolvedValue(null);
+
+    await expect(service.checkPublic('UNKNOWN')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('allows the owning seller to approve a pending warranty', async () => {
+    const warranty = {
+      id: '99999999-9999-4999-8999-999999999999',
+      status: WarrantyStatus.PENDING_VERIFICATION,
+      rejectionReason: 'Old reason',
+      seller: { id: sellerId },
+    } as Warranties;
+    warrantiesRepo.findOne.mockResolvedValue(warranty);
+    warrantiesRepo.save.mockImplementation((value: Warranties) =>
+      Promise.resolve(value),
+    );
+
+    const verified = await service.verify(
+      warranty.id,
+      { approve: true },
+      { id: sellerId, email: 'seller@example.com', role: Role.SELLER },
+    );
+
+    expect(verified.status).toBe(WarrantyStatus.ACTIVE);
+    expect(verified.rejectionReason).toBeNull();
+  });
+
+  it('rejects verification by a seller who does not own the warranty', async () => {
+    warrantiesRepo.findOne.mockResolvedValue({
+      id: '99999999-9999-4999-8999-999999999999',
+      status: WarrantyStatus.PENDING_VERIFICATION,
+      seller: { id: '11111111-1111-4111-8111-111111111111' },
+    });
+
+    await expect(
+      service.verify(
+        '99999999-9999-4999-8999-999999999999',
+        { approve: false, reason: 'Invalid receipt' },
+        { id: sellerId, email: 'seller@example.com', role: Role.SELLER },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('rejects verification of a non-pending warranty', async () => {
+    warrantiesRepo.findOne.mockResolvedValue({
+      id: '99999999-9999-4999-8999-999999999999',
+      status: WarrantyStatus.ACTIVE,
+      seller: { id: sellerId },
+    });
+
+    await expect(
+      service.verify(
+        '99999999-9999-4999-8999-999999999999',
+        { approve: true },
+        { id: sellerId, email: 'seller@example.com', role: Role.SELLER },
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('finds warranties by the exact reminder date', async () => {
+    warrantiesRepo.find.mockResolvedValue([]);
+
+    await service.findExpiringOn('2026-12-30');
+
+    expect(warrantiesRepo.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          isActive: true,
+          status: WarrantyStatus.ACTIVE,
+          expiryDate: '2026-12-30',
+        },
+      }),
+    );
   });
 
   it('translates duplicate product and serial numbers into a conflict', async () => {

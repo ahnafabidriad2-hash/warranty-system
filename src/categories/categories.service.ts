@@ -4,8 +4,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { PaginationDto, paginate } from '../common/dto/pagination.dto';
+import { Like, Repository } from 'typeorm';
+import { paginate } from '../common/dto/pagination.dto';
+import { CategoryQueryDto } from './dto/category-query.dto';
 import { Products } from '../products/entities/products.entity';
 import { CreateCategoryDto } from './dto/create-category.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
@@ -20,8 +21,9 @@ export class CategoriesService {
     private readonly productsRepo: Repository<Products>,
   ) {}
 
-  async findAll(pagination: PaginationDto) {
+   async findAll(pagination: CategoryQueryDto) {
     const [categories, total] = await this.categoriesRepo.findAndCount({
+      where: pagination.search ? { name: Like(`%${pagination.search}%`) } : {},
       order: { name: 'ASC' },
       skip: (pagination.page - 1) * pagination.limit,
       take: pagination.limit,
