@@ -15,6 +15,7 @@ import { FeedbackService } from './feedback.service';
 import { CreateFeedbackDto } from './dto/create-feedback.dto';
 import { UpdateFeedbackDto } from './dto/update-feedback.dto';
 import { FeedbackQueryDto } from './dto/feedback-query.dto';
+import { PaginationDto } from '../common/dto/pagination.dto';
 import { ApiPaginated } from '../common/decorators/api-paginated.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { Role } from '../common/enums/role.enum';
@@ -36,6 +37,18 @@ export class FeedbackController {
   @ApiPaginated('Feedback, newest first')
   findAll(@Query() query: FeedbackQueryDto) {
     return this.feedbackService.findAll(query);
+  }
+
+  // must stay above ':id', or 'mine' would be read as an id
+  @Get('mine')
+  @Roles(Role.CUSTOMER)
+  @ApiOperation({ summary: 'List your own feedback (Customer)' })
+  @ApiPaginated('Own feedback, newest first')
+  findMine(
+    @Query() query: PaginationDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.feedbackService.findForCustomer(user.id, query);
   }
 
   @Get(':id')

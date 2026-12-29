@@ -55,7 +55,7 @@ export class RepairsController {
 
   @Get(':id')
   @Roles(Role.ADMIN, Role.TECHNICIAN)
-  @ApiOperation({ summary: 'Get one repair with its claim, technician and parts (Admin, Technician)' })
+  @ApiOperation({ summary: 'Get one repair with its claim, product, technician and parts (Admin, Technician)' })
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.repairsService.findOne(id);
   }

@@ -24,7 +24,7 @@ export class Feedback {
   comment: string | null;
 
   // one feedback per repair
-  @OneToOne(() => Repairs, { nullable: false, onDelete: 'RESTRICT' })
+  @OneToOne(() => Repairs, (repair) => repair.feedback, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn()
   repair: Relation<Repairs>;
 
