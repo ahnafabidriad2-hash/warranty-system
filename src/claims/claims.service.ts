@@ -8,7 +8,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { PaginationDto, paginate } from '../common/dto/pagination.dto';
 import { ClaimStatus } from '../common/enums/claim-status.enum';
-import { Role } from '../common/enums/role.enum'; // notun
+import { Role } from '../common/enums/role.enum'; 
+import { WarrantyStatus } from '../common/enums/warranty-status.enum';
 import { RepairsService } from '../repairs/repairs.service';
 import { Warranties } from '../warranties/entities/warranties.entity';
 import { AssignTechnicianDto } from './dto/assign-technician.dto';
@@ -31,28 +32,45 @@ export class ClaimsService {
     private readonly repairsService: RepairsService,
   ) {}
 
-  async create(dto: CreateClaimDto, user: CurrentUser) {
-  const warranty = await this.warrantiesRepo.findOne({
-    where: { id: dto.warrantyId },
-  });
-  if (!warranty) {
-    throw new NotFoundException(`Warranty ${dto.warrantyId} not found`); // 404
+   
+  async create(dto: CreateClaimDto, user: AuthenticatedUser) {
+
+    const warranty = await this.warrantiesRepo.findOne({
+      where: { id: dto.warrantyId },
+    });
+    if (!warranty) {
+      throw new NotFoundException(`Warranty ${dto.warrantyId} not found`); // 404
+    }
+
+    await this.checkWarrantyOwner(warranty.id, user);
+
+    if (warranty.status !== WarrantyStatus.ACTIVE) {
+      throw new BadRequestException(
+        `Only an ACTIVE warranty can get a claim (this one is ${warranty.status})`,
+      ); 
+    }
+
+    if (warranty.expiryDate < today()) {
+      throw new BadRequestException('Warranty has expired'); 
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const claim = manager.create(Claims, {
+        issueDescription: dto.issueDescription,
+        warranty,
+      });
+      const saved = await manager.save(claim);
+      await this.historyService.record(
+        manager,
+        saved,
+        null,
+        ClaimStatus.PENDING,
+        user,
+        'Claim submitted',
+      );
+      return saved;
+    });
   }
-
-  await this.checkWarrantyOwner(warranty.id, user);
-
-  
-  const today = new Date().toISOString().slice(0, 10);
-  if (warranty.expiryDate < today) {
-    throw new BadRequestException('Warranty has expired');
-  }
-
-  const claim = this.claimsRepo.create({
-    issueDescription: dto.issueDescription,
-    warranty,
-  });
-  return this.claimsRepo.save(claim);
-}
 
   async findAll(query: PaginationDto) {
     const [items, total] = await this.claimsRepo.findAndCount({
