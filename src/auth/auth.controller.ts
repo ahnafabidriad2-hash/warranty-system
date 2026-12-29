@@ -5,7 +5,6 @@ import {
   HttpCode,
   Patch,
   Post,
-  Req,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -41,8 +40,8 @@ export class AuthController {
   @Get('me')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
-  me(@Req() req: any) {
-    return req.user;
+  me(@CurrentUser() user: AuthenticatedUser) {
+    return user;
   }
 
   @Patch('password')

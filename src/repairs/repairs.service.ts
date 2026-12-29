@@ -84,6 +84,7 @@ export class RepairsService {
 
   // GET /repairs/mine (Customer)
   // Technician notes and staff details are left out on purpose.
+  // feedback is null until the customer has given it.
   async findForCustomer(customerId: string, query: PaginationDto) {
     const [items, total] = await this.repairsRepo.findAndCount({
       select: {
@@ -93,8 +94,9 @@ export class RepairsService {
         completedAt: true,
         createdAt: true,
         claim: { id: true, issueDescription: true, status: true },
+        feedback: { id: true, rating: true },
       },
-      relations: { claim: true },
+      relations: { claim: true, feedback: true },
       where: { claim: { warranty: { customer: { id: customerId } } } },
       order: { createdAt: 'DESC' },
       skip: (query.page - 1) * query.limit,
@@ -108,7 +110,8 @@ export class RepairsService {
     const repair = await this.repairsRepo.findOne({
       where: { id },
       relations: {
-        claim: true,
+        // the technician must see which product to repair
+        claim: { warranty: { product: true } },
         technician: true,
         repairParts: { part: true },
       },

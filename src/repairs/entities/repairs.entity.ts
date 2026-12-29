@@ -14,6 +14,7 @@ import type { Relation } from 'typeorm';
 import { Claims } from '../../claims/entities/claims.entity';
 import { today } from '../../common/date.util';
 import { RepairStatus } from '../../common/enums/repair-status.enum';
+import { Feedback } from '../../feedback/entities/feedback.entity';
 import { Users } from '../../users/entities/users.entity';
 import { RepairParts } from './repair-parts.entity';
 
@@ -58,6 +59,10 @@ export class Repairs {
 
   @OneToMany(() => RepairParts, (rp) => rp.repair)
   repairParts: Relation<RepairParts[]>;
+
+  // the column is in the feedback table, so this adds none here
+  @OneToOne(() => Feedback, (feedback) => feedback.repair)
+  feedback: Relation<Feedback> | null;
 
   @CreateDateColumn()
   createdAt: Date;
