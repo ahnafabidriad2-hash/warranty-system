@@ -17,6 +17,7 @@ import { likePattern } from '../common/search.util';
 import { RepairsService } from '../repairs/repairs.service';
 import { Warranties } from '../warranties/entities/warranties.entity';
 import { ClaimAttachmentsService } from './claim-attachments.service';
+import { ClaimNotificationsService } from './claim-notifications.service';
 import { AssignTechnicianDto } from './dto/assign-technician.dto';
 import { CreateClaimDto } from './dto/create-claim.dto';
 import { QueryClaimsDto } from './dto/query-claims.dto';
@@ -27,23 +28,24 @@ import { Claims } from './entities/claims.entity';
 @Injectable()
 export class ClaimsService {
   constructor(
-    
     @InjectRepository(Claims)
     private readonly claimsRepo: Repository<Claims>,
-    
+
     @InjectRepository(Warranties)
     private readonly warrantiesRepo: Repository<Warranties>,
-    
+
     private readonly repairsService: RepairsService,
-    
+
     private readonly historyService: ClaimHistoryService,
-    
+
     private readonly attachmentsService: ClaimAttachmentsService,
-   
+
+    private readonly claimNotifications: ClaimNotificationsService,
+
     private readonly dataSource: DataSource,
   ) {}
 
-    // Claim submit (status nijei PENDING hoy)
+ 
   async create(dto: CreateClaimDto, user: AuthenticatedUser) {
     // 1) Warranty ache kina
     const warranty = await this.warrantiesRepo.findOne({
@@ -53,22 +55,18 @@ export class ClaimsService {
       throw new NotFoundException(`Warranty ${dto.warrantyId} not found`); // 404
     }
 
-    // 2) Customer shudhu nijer warranty te claim korte parbe
     await this.checkWarrantyOwner(warranty.id, user);
 
-    // 3) Shudhu ACTIVE warranty te claim hobe (verification baki ba rejected hole na)
     if (warranty.status !== WarrantyStatus.ACTIVE) {
       throw new BadRequestException(
         `Only an ACTIVE warranty can get a claim (this one is ${warranty.status})`,
       ); // 400
     }
 
-    // 4) Warranty expire hoyeche kina
     if (warranty.expiryDate < today()) {
       throw new BadRequestException('Warranty has expired'); // 400
     }
 
-    // 5) Claim save + timeline er prothom row, ek transaction e
     return this.dataSource.transaction(async (manager) => {
       const claim = manager.create(Claims, {
         issueDescription: dto.issueDescription,
@@ -86,6 +84,7 @@ export class ClaimsService {
       return saved;
     });
   }
+
   async findAll(query: QueryClaimsDto, user: AuthenticatedUser) {
     const qb = this.claimsRepo
       .createQueryBuilder('claim')
@@ -139,7 +138,7 @@ export class ClaimsService {
     if (claim.status !== ClaimStatus.PENDING) {
       throw new BadRequestException(
         `Only a PENDING claim can be edited (this one is ${claim.status})`,
-      ); 
+      );
     }
     if (dto.issueDescription !== undefined) {
       claim.issueDescription = dto.issueDescription;
@@ -147,30 +146,31 @@ export class ClaimsService {
     return this.claimsRepo.save(claim);
   }
 
-  
   async cancel(id: string, user: AuthenticatedUser) {
-    const claim = await this.findOne(id, user); 
+    const claim = await this.findOne(id, user);
     if (claim.status !== ClaimStatus.PENDING) {
       throw new BadRequestException(
         `Only a PENDING claim can be cancelled (this one is ${claim.status})`,
       );
     }
     await this.changeStatus(claim, ClaimStatus.CANCELLED, user, 'Cancelled by customer');
+    
+    await this.claimNotifications.cancelled(id, user.id);
     return claim;
   }
 
-  
   async approve(id: string, user: AuthenticatedUser) {
     const claim = await this.findOne(id);
     if (claim.status !== ClaimStatus.PENDING) {
       throw new BadRequestException(
         `Only a PENDING claim can be approved (this one is ${claim.status})`,
-      ); 
+      );
     }
+    const customerId = await this.customerIdOf(id);
     await this.changeStatus(claim, ClaimStatus.APPROVED, user);
+    await this.claimNotifications.approved(id, customerId);
     return claim;
   }
-
 
   async reject(id: string, dto: RejectClaimDto, user: AuthenticatedUser) {
     const claim = await this.findOne(id);
@@ -179,8 +179,10 @@ export class ClaimsService {
         `Only a PENDING claim can be rejected (this one is ${claim.status})`,
       ); // 400
     }
+    const customerId = await this.customerIdOf(id);
     claim.rejectionReason = dto.rejectionReason;
     await this.changeStatus(claim, ClaimStatus.REJECTED, user, dto.rejectionReason);
+    await this.claimNotifications.rejected(id, customerId, dto.rejectionReason);
     return claim;
   }
 
@@ -189,6 +191,7 @@ export class ClaimsService {
     dto: AssignTechnicianDto,
     user: AuthenticatedUser,
   ) {
+    const customerId = await this.customerIdOf(claimId);
     const repair = await this.repairsService.create({
       claimId,
       technicianId: dto.technicianId,
@@ -201,21 +204,21 @@ export class ClaimsService {
       user,
       'Technician assigned',
     );
+    // Customer ar technician duijon kei janay
+    await this.claimNotifications.assigned(claimId, customerId, dto.technicianId);
     return repair;
   }
 
-  
   async remove(id: string) {
     const claim = await this.findOne(id);
-    
+
     const fileNames = await this.attachmentsService.fileNamesOfClaim(id);
     await this.claimsRepo.remove(claim);
-    
+
     await this.attachmentsService.removeFiles(fileNames);
     return { message: `Claim ${id} deleted` };
   }
 
-  
   private changeStatus(
     claim: Claims,
     to: ClaimStatus,
@@ -230,7 +233,17 @@ export class ClaimsService {
     });
   }
 
-  
+  private async customerIdOf(claimId: string): Promise<string> {
+    const claim = await this.claimsRepo.findOne({
+      where: { id: claimId },
+      relations: { warranty: { customer: true } },
+    });
+    if (!claim) {
+      throw new NotFoundException(`Claim ${claimId} not found`); // 404
+    }
+    return claim.warranty.customer.id;
+  }
+
   private async checkWarrantyOwner(
     warrantyId: string,
     user: AuthenticatedUser,
