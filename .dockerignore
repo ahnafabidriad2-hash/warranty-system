@@ -1,0 +1,18 @@
+# Secrets must never get into the image
+.env
+.env.*
+
+node_modules
+dist
+coverage
+.git
+.github
+.vscode
+.idea
+test
+database
+*.md
+*.log
+Dockerfile
+docker-compose.yml
+.dockerignore
