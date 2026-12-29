@@ -13,7 +13,7 @@ import { Users } from '../users/entities/users.entity';
 import { CreateFeedbackDto } from './dto/create-feedback.dto';
 import { UpdateFeedbackDto } from './dto/update-feedback.dto';
 import { FeedbackQueryDto } from './dto/feedback-query.dto';
-import { paginate } from '../common/dto/pagination.dto';
+import { PaginationDto, paginate } from '../common/dto/pagination.dto';
 import { RepairStatus } from '../common/enums/repair-status.enum';
 import { Role } from '../common/enums/role.enum';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator';
@@ -35,6 +35,30 @@ export class FeedbackService {
       // an undefined rating means no filter
       where: { rating: query.rating },
       relations: { repair: true, customer: true },
+      order: { createdAt: 'DESC' },
+      skip: (query.page - 1) * query.limit,
+      take: query.limit,
+    });
+    return paginate(items, total, query);
+  }
+
+  // GET /feedback/mine (Customer)
+  // Technician notes are left out, like in GET /repairs/mine.
+  async findForCustomer(customerId: string, query: PaginationDto) {
+    const [items, total] = await this.feedbackRepo.findAndCount({
+      select: {
+        id: true,
+        rating: true,
+        comment: true,
+        createdAt: true,
+        repair: {
+          id: true,
+          completedAt: true,
+          claim: { id: true, issueDescription: true },
+        },
+      },
+      relations: { repair: { claim: true } },
+      where: { customer: { id: customerId } },
       order: { createdAt: 'DESC' },
       skip: (query.page - 1) * query.limit,
       take: query.limit,
