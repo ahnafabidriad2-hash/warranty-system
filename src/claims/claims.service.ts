@@ -57,6 +57,10 @@ export class ClaimsService {
 
     await this.checkWarrantyOwner(warranty.id, user);
 
+    if (!warranty.isActive) {
+      throw new BadRequestException('This warranty is deactivated'); // 400
+    }
+
     if (warranty.status !== WarrantyStatus.ACTIVE) {
       throw new BadRequestException(
         `Only an ACTIVE warranty can get a claim (this one is ${warranty.status})`,
