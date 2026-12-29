@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Between, In, MoreThanOrEqual, Repository } from 'typeorm';
 import { daysFromToday, today } from '../common/date.util';
 import { ClaimStatus } from '../common/enums/claim-status.enum';
+import { WarrantyStatus } from '../common/enums/warranty-status.enum';
 import { Warranties } from '../warranties/entities/warranties.entity';
 import { Claims } from './entities/claims.entity';
 
@@ -28,11 +29,12 @@ export class CustomerDashboardService {
 
     const [activeWarranties, expiringSoon, openClaims, latestClaims] =
       await Promise.all([
-        // valid warranty (expire hoyni)
+        // ACTIVE warranty, expire hoyni
         this.warrantiesRepo.count({
           where: {
             customer,
             isActive: true,
+            status: WarrantyStatus.ACTIVE,
             expiryDate: MoreThanOrEqual(today()),
           },
         }),
@@ -41,6 +43,7 @@ export class CustomerDashboardService {
           where: {
             customer,
             isActive: true,
+            status: WarrantyStatus.ACTIVE,
             expiryDate: Between(today(), daysFromToday(30)),
           },
         }),
