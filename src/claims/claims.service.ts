@@ -12,6 +12,7 @@ import type { AuthenticatedUser } from '../common/decorators/current-user.decora
 import { paginate } from '../common/dto/pagination.dto';
 import { ClaimStatus } from '../common/enums/claim-status.enum';
 import { Role } from '../common/enums/role.enum';
+import { WarrantyStatus } from '../common/enums/warranty-status.enum';
 import { likePattern } from '../common/search.util';
 import { RepairsService } from '../repairs/repairs.service';
 import { Warranties } from '../warranties/entities/warranties.entity';
@@ -42,21 +43,32 @@ export class ClaimsService {
     private readonly dataSource: DataSource,
   ) {}
 
-  // Claim submit (status nijei PENDING hoy)
+    // Claim submit (status nijei PENDING hoy)
   async create(dto: CreateClaimDto, user: AuthenticatedUser) {
-  
+    // 1) Warranty ache kina
     const warranty = await this.warrantiesRepo.findOne({
       where: { id: dto.warrantyId },
     });
     if (!warranty) {
       throw new NotFoundException(`Warranty ${dto.warrantyId} not found`); // 404
     }
+
+    // 2) Customer shudhu nijer warranty te claim korte parbe
     await this.checkWarrantyOwner(warranty.id, user);
 
+    // 3) Shudhu ACTIVE warranty te claim hobe (verification baki ba rejected hole na)
+    if (warranty.status !== WarrantyStatus.ACTIVE) {
+      throw new BadRequestException(
+        `Only an ACTIVE warranty can get a claim (this one is ${warranty.status})`,
+      ); // 400
+    }
+
+    // 4) Warranty expire hoyeche kina
     if (warranty.expiryDate < today()) {
       throw new BadRequestException('Warranty has expired'); // 400
     }
 
+    // 5) Claim save + timeline er prothom row, ek transaction e
     return this.dataSource.transaction(async (manager) => {
       const claim = manager.create(Claims, {
         issueDescription: dto.issueDescription,
@@ -74,7 +86,6 @@ export class ClaimsService {
       return saved;
     });
   }
-
   async findAll(query: QueryClaimsDto, user: AuthenticatedUser) {
     const qb = this.claimsRepo
       .createQueryBuilder('claim')
