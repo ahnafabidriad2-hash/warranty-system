@@ -39,19 +39,17 @@ import { RemindersModule } from './reminders/reminders.module';
         synchronize: true,
       }),
     }),
-    DashboardModule,
-  
     ServeStaticModule.forRootAsync({
       useFactory: () => [
         {
           rootPath: getUploadDir(),
           serveRoot: '/uploads',
-        
           exclude: ['/uploads/{*any}'],
           serveStaticOptions: { index: false },
         },
       ],
     }),
+    DashboardModule,
     UsersModule,
     CategoriesModule,
     ProductsModule,
