@@ -6,6 +6,7 @@ import { today } from '../common/date.util';
 import { ClaimStatus } from '../common/enums/claim-status.enum';
 import { RepairStatus } from '../common/enums/repair-status.enum';
 import { Role } from '../common/enums/role.enum';
+import { WarrantyStatus } from '../common/enums/warranty-status.enum';
 import { Parts } from '../parts/entities/parts.entity';
 import { Repairs } from '../repairs/entities/repairs.entity';
 import { Users } from '../users/entities/users.entity';
@@ -38,7 +39,11 @@ export class DashboardService {
     ] = await Promise.all([
       this.countUsersPerRole(),
       this.warrantiesRepo.count({
-        where: { isActive: true, expiryDate: MoreThanOrEqual(today()) },
+        where: {
+          isActive: true,
+          status: WarrantyStatus.ACTIVE,
+          expiryDate: MoreThanOrEqual(today()),
+        },
       }),
       this.claimsRepo.count({ where: { status: ClaimStatus.PENDING } }),
       this.repairsRepo.count({

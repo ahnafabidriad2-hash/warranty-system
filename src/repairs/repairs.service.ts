@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -19,8 +20,10 @@ import { RepairQueryDto } from './dto/repair-query.dto';
 import { PaginationDto, paginate } from '../common/dto/pagination.dto';
 import { daysFromToday, today } from '../common/date.util';
 import { ClaimStatus } from '../common/enums/claim-status.enum';
+import { NotificationType } from '../common/enums/notification-type.enum';
 import { RepairStatus } from '../common/enums/repair-status.enum';
 import { Role } from '../common/enums/role.enum';
+import { NotificationsService } from '../notifications/notifications.service';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator';
 
 // a new repair is due this many days after it is created
@@ -28,6 +31,8 @@ const DEFAULT_REPAIR_DAYS = 7;
 
 @Injectable()
 export class RepairsService {
+  private readonly logger = new Logger(RepairsService.name);
+
   constructor(
     @InjectRepository(Repairs)
     private readonly repairsRepo: Repository<Repairs>,
@@ -37,6 +42,7 @@ export class RepairsService {
     private readonly usersRepo: Repository<Users>,
     // DataSource holo pura database connection. Transaction shuru korte eta lage.
     private readonly dataSource: DataSource,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   // GET /repairs?page=1&limit=10&overdue=true&status=&technicianId=
@@ -269,6 +275,9 @@ export class RepairsService {
       await manager.save(repair.claim);
     });
 
+    // Not awaited: a slow mail server must not delay the technician's response.
+    void this.notifyCompleted(id);
+
     // transaction shesh (commit hoye geche), ekhon parts shoho ferot dao
     return this.findOne(id);
   }
@@ -287,6 +296,44 @@ export class RepairsService {
 
     await this.repairsRepo.remove(repair);
     return { message: 'Repair ' + id + ' deleted' };
+  }
+
+  // Runs after the commit. A failed notification is only logged, because the repair is already done.
+  private async notifyCompleted(id: string) {
+    try {
+      const repair = await this.repairsRepo.findOneOrFail({
+        where: { id },
+        relations: {
+          claim: { warranty: { customer: true, product: true } },
+          repairParts: { part: true },
+        },
+      });
+      const { claim } = repair;
+
+      await this.notificationsService.notify(
+        claim.warranty.customer.id,
+        NotificationType.CLAIM_STATUS,
+        'Your claim is resolved',
+        `The repair of your ${claim.warranty.product.name} (serial ${claim.warranty.serialNumber}) is finished.`,
+        `/claims/${claim.id}`,
+      );
+
+      for (const { part } of repair.repairParts) {
+        if (part.stock < part.minStock) {
+          await this.notificationsService.notifyRole(
+            Role.ADMIN,
+            NotificationType.LOW_STOCK,
+            'Low stock',
+            `${part.name} (${part.sku}) has ${part.stock} left. The minimum is ${part.minStock}.`,
+            '/parts/low-stock',
+          );
+        }
+      }
+    } catch (error) {
+      this.logger.error(
+        `Notifications for repair ${id} failed: ${(error as Error).message}`,
+      );
+    }
   }
 
   // helper used by create and update

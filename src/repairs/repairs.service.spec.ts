@@ -3,6 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { daysFromToday } from '../common/date.util';
 import { ClaimStatus } from '../common/enums/claim-status.enum';
+import { NotificationType } from '../common/enums/notification-type.enum';
 import { RepairStatus } from '../common/enums/repair-status.enum';
 import { Role } from '../common/enums/role.enum';
 import { RepairQueryDto } from './dto/repair-query.dto';
@@ -25,19 +26,23 @@ const admin = {
   role: Role.ADMIN,
 };
 
-describe('Repair due date', () => {
+describe('RepairsService', () => {
   const repairsRepo = {
     findOne: jest.fn(),
     create: jest.fn((repair: object) => repair),
     save: jest.fn((repair: object) => ({ id: 'repair-id', ...repair })),
+    findOneOrFail: jest.fn(),
   };
   const claimsRepo = { findOne: jest.fn(), save: jest.fn() };
   const usersRepo = { findOne: jest.fn() };
+  const dataSource = { transaction: jest.fn().mockResolvedValue(undefined) };
+  const notifications = { notify: jest.fn(), notifyRole: jest.fn() };
   const service = new RepairsService(
     repairsRepo as never,
     claimsRepo as never,
     usersRepo as never,
-    {} as never,
+    dataSource as never,
+    notifications as never,
   );
 
   beforeEach(() => jest.clearAllMocks());
@@ -79,6 +84,64 @@ describe('Repair due date', () => {
     const repair = Object.assign(new Repairs(), { status, dueDate });
     repair.setIsOverdue();
     expect(repair.isOverdue).toBe(expected);
+  });
+
+  describe('after a repair is completed', () => {
+    const completed = {
+      claim: {
+        id: 'claim-id',
+        warranty: {
+          serialNumber: 'SN-001',
+          customer: { id: 'customer-id' },
+          product: { name: 'Galaxy A55' },
+        },
+      },
+      repairParts: [
+        { part: { name: 'Screen', sku: 'SCR-001', stock: 5, minStock: 5 } },
+        { part: { name: 'Battery', sku: 'BAT-001', stock: 0, minStock: 5 } },
+      ],
+    };
+    const complete = async () => {
+      const result = await service.complete('id', { parts: [] }, technician);
+      await new Promise(setImmediate); // the notifications run in the background
+      return result;
+    };
+
+    beforeEach(() => {
+      repairsRepo.findOne.mockResolvedValue({ id: 'id' });
+      repairsRepo.findOneOrFail.mockResolvedValue(completed);
+    });
+
+    it('tells the customer, and admins only about parts below minStock', async () => {
+      await complete();
+
+      expect(notifications.notify).toHaveBeenCalledWith(
+        'customer-id',
+        NotificationType.CLAIM_STATUS,
+        expect.any(String),
+        expect.stringContaining('SN-001'),
+        '/claims/claim-id',
+      );
+      expect(notifications.notifyRole).toHaveBeenCalledTimes(1);
+      expect(notifications.notifyRole).toHaveBeenCalledWith(
+        Role.ADMIN,
+        NotificationType.LOW_STOCK,
+        expect.any(String),
+        expect.stringContaining('BAT-001'),
+        '/parts/low-stock',
+      );
+    });
+
+    it('still succeeds when a notification fails', async () => {
+      notifications.notify.mockRejectedValueOnce(new Error('mail down'));
+      await expect(complete()).resolves.toEqual({ id: 'id' });
+    });
+
+    it('sends nothing when the transaction is rolled back', async () => {
+      dataSource.transaction.mockRejectedValueOnce(new Error('rolled back'));
+      await expect(complete()).rejects.toThrow('rolled back');
+      expect(notifications.notify).not.toHaveBeenCalled();
+    });
   });
 
   it('checks the query and update values', () => {
