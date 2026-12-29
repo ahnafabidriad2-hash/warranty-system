@@ -15,10 +15,11 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
-import { PaginationDto } from '../common/dto/pagination.dto';
 import { Role } from '../common/enums/role.enum';
 import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { UserQueryDto } from './dto/user-query.dto';
 import { UsersService } from './users.service';
 
 @ApiTags('Users')
@@ -30,15 +31,24 @@ export class UsersController {
 
   @Get()
   @Roles(Role.ADMIN)
-  @ApiOperation({ summary: 'List users (Admin)' })
-  findAll(@Query() pagination: PaginationDto) {
-    return this.usersService.findAll(pagination);
+  @ApiOperation({ summary: 'List users with search and filters (Admin)' })
+  findAll(@Query() query: UserQueryDto) {
+    return this.usersService.findAll(query);
   }
 
   @Get('me')
   @ApiOperation({ summary: 'My own profile (any logged-in user)' })
   me(@Req() req: { user: { id: string } }) {
     return this.usersService.findOne(req.user.id);
+  }
+
+  @Patch('me')
+  @ApiOperation({ summary: 'Update my own name or phone (any logged-in user)' })
+  updateMe(
+    @Req() req: { user: { id: string } },
+    @Body() dto: UpdateProfileDto,
+  ) {
+    return this.usersService.updateProfile(req.user.id, dto);
   }
 
   @Get(':id')
@@ -57,7 +67,9 @@ export class UsersController {
 
   @Patch(':id')
   @Roles(Role.ADMIN)
-  @ApiOperation({ summary: 'Update name, email, role, isActive or password (Admin)' })
+  @ApiOperation({
+    summary: 'Update name, email, role, isActive or password (Admin)',
+  })
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateUserDto,
