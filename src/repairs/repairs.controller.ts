@@ -63,8 +63,8 @@ export class RepairsController {
   @Post()
   @Roles(Role.ADMIN)
   @ApiOperation({ summary: 'Assign a technician to an approved claim (Admin)' })
-  create(@Body() dto: CreateRepairDto) {
-    return this.repairsService.create(dto);
+  create(@Body() dto: CreateRepairDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.repairsService.create(dto, user);
   }
 
   @Post(':id/complete')
@@ -94,7 +94,10 @@ export class RepairsController {
   @Delete(':id')
   @Roles(Role.ADMIN)
   @ApiOperation({ summary: 'Delete a repair that is not completed (Admin)' })
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.repairsService.remove(id);
+  remove(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.repairsService.remove(id, user);
   }
 }

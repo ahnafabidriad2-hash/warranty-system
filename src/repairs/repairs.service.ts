@@ -23,6 +23,7 @@ import { ClaimStatus } from '../common/enums/claim-status.enum';
 import { NotificationType } from '../common/enums/notification-type.enum';
 import { RepairStatus } from '../common/enums/repair-status.enum';
 import { Role } from '../common/enums/role.enum';
+import { ClaimHistoryService } from '../claim-history/claim-history.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator';
 
@@ -43,6 +44,7 @@ export class RepairsService {
     // DataSource holo pura database connection. Transaction shuru korte eta lage.
     private readonly dataSource: DataSource,
     private readonly notificationsService: NotificationsService,
+    private readonly claimHistoryService: ClaimHistoryService,
   ) {}
 
   // GET /repairs?page=1&limit=10&overdue=true&status=&technicianId=
@@ -120,8 +122,9 @@ export class RepairsService {
     return repair;
   }
 
-  // POST /repairs (Admin), also called by ClaimsService for PATCH /claims/:id/assign
-  async create(dto: CreateRepairDto) {
+  // POST /repairs (Admin), also called by ClaimsService for PATCH /claims/:id/assign.
+  // ClaimsService writes its own timeline row, so it does not pass a user.
+  async create(dto: CreateRepairDto, user?: AuthenticatedUser) {
     // 1. the claim must exist
     const claim = await this.claimsRepo.findOne({ where: { id: dto.claimId } });
     if (!claim) {
@@ -160,6 +163,17 @@ export class RepairsService {
 
     claim.status = ClaimStatus.IN_REPAIR;
     await this.claimsRepo.save(claim);
+
+    if (user) {
+      await this.claimHistoryService.record(
+        this.dataSource.manager,
+        claim,
+        ClaimStatus.APPROVED,
+        ClaimStatus.IN_REPAIR,
+        user,
+        'Technician assigned',
+      );
+    }
 
     return this.findOne(saved.id);
   }
@@ -276,6 +290,16 @@ export class RepairsService {
       // 7. claim RESOLVED
       repair.claim.status = ClaimStatus.RESOLVED;
       await manager.save(repair.claim);
+
+      // 8. timeline row, same manager, so it rolls back with everything else
+      await this.claimHistoryService.record(
+        manager,
+        repair.claim,
+        ClaimStatus.IN_REPAIR,
+        ClaimStatus.RESOLVED,
+        user,
+        'Repair completed',
+      );
     });
 
     // Not awaited: a slow mail server must not delay the technician's response.
@@ -286,7 +310,7 @@ export class RepairsService {
   }
 
   // DELETE /repairs/:id
-  async remove(id: string) {
+  async remove(id: string, user: AuthenticatedUser) {
     const repair = await this.findOne(id);
 
     if (repair.status === RepairStatus.COMPLETED) {
@@ -294,10 +318,20 @@ export class RepairsService {
     }
 
     // the claim goes back to APPROVED so a new repair can be made
-    repair.claim.status = ClaimStatus.APPROVED;
-    await this.claimsRepo.save(repair.claim);
-
-    await this.repairsRepo.remove(repair);
+    await this.dataSource.transaction(async (manager) => {
+      const from = repair.claim.status;
+      repair.claim.status = ClaimStatus.APPROVED;
+      await manager.save(repair.claim);
+      await this.claimHistoryService.record(
+        manager,
+        repair.claim,
+        from,
+        ClaimStatus.APPROVED,
+        user,
+        'Repair deleted',
+      );
+      await manager.remove(repair);
+    });
     return { message: 'Repair ' + id + ' deleted' };
   }
 

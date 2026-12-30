@@ -37,12 +37,14 @@ describe('RepairsService', () => {
   const usersRepo = { findOne: jest.fn() };
   const dataSource = { transaction: jest.fn().mockResolvedValue(undefined) };
   const notifications = { notify: jest.fn(), notifyRole: jest.fn() };
+  const claimHistory = { record: jest.fn() };
   const service = new RepairsService(
     repairsRepo as never,
     claimsRepo as never,
     usersRepo as never,
     dataSource as never,
     notifications as never,
+    claimHistory as never,
   );
 
   beforeEach(() => jest.clearAllMocks());
@@ -141,6 +143,60 @@ describe('RepairsService', () => {
       dataSource.transaction.mockRejectedValueOnce(new Error('rolled back'));
       await expect(complete()).rejects.toThrow('rolled back');
       expect(notifications.notify).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('claim timeline', () => {
+    const manager = {
+      findOne: jest.fn(),
+      save: jest.fn(),
+      remove: jest.fn(),
+    };
+    const repairInProgress = () => ({
+      technician,
+      status: RepairStatus.IN_PROGRESS,
+      claim: { id: 'claim-id', status: ClaimStatus.IN_REPAIR },
+    });
+
+    beforeEach(() =>
+      dataSource.transaction.mockImplementationOnce(
+        (work: (m: typeof manager) => unknown) => work(manager),
+      ),
+    );
+
+    it('records IN_REPAIR to RESOLVED with the transaction manager', async () => {
+      const repair = repairInProgress();
+      manager.findOne.mockResolvedValue(repair);
+      repairsRepo.findOne.mockResolvedValue(repair);
+
+      await service.complete('id', { parts: [] }, technician);
+
+      expect(claimHistory.record).toHaveBeenCalledTimes(1);
+      expect(claimHistory.record).toHaveBeenCalledWith(
+        manager,
+        repair.claim,
+        ClaimStatus.IN_REPAIR,
+        ClaimStatus.RESOLVED,
+        technician,
+        expect.any(String),
+      );
+    });
+
+    it('records IN_REPAIR to APPROVED when an admin deletes a repair', async () => {
+      const repair = repairInProgress();
+      repairsRepo.findOne.mockResolvedValue(repair);
+
+      await service.remove('id', admin);
+
+      expect(claimHistory.record).toHaveBeenCalledWith(
+        manager,
+        repair.claim,
+        ClaimStatus.IN_REPAIR,
+        ClaimStatus.APPROVED,
+        admin,
+        expect.any(String),
+      );
+      expect(manager.remove).toHaveBeenCalledWith(repair);
     });
   });
 
