@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { PassportModule } from '@nestjs/passport';
+import { getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { JwtStrategy } from './auth/jwt.strategy';
@@ -14,6 +15,7 @@ import { WarrantiesController } from './warranties/warranties.controller';
 import { WarrantiesService } from './warranties/warranties.service';
 import type { AuthenticatedUser } from './common/decorators/current-user.decorator';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { Users } from './users/entities/users.entity';
 
 jest.mock('./users/entities/users.entity', () => ({
   Users: class Users {},
@@ -24,6 +26,8 @@ describe('Products and warranties route authorization', () => {
   const customerId = '66666666-6666-4666-8666-666666666666';
   let app: INestApplication<App>;
   let jwtService: JwtService;
+
+  let dbUser: AuthenticatedUser & { isActive: boolean };
   let productsService: {
     create: jest.Mock;
     findAll: jest.Mock;
@@ -52,6 +56,7 @@ describe('Products and warranties route authorization', () => {
       email: `${role.toLowerCase()}@example.com`,
       role,
     };
+    dbUser = { ...user, isActive: true };
     return jwtService.signAsync({ sub: user.id, email: user.email, role });
   }
 
@@ -98,6 +103,10 @@ describe('Products and warranties route authorization', () => {
           provide: ConfigService,
           useValue: { getOrThrow: () => secret },
         },
+        {
+          provide: getRepositoryToken(Users),
+          useValue: { findOne: () => Promise.resolve(dbUser) },
+        },
         { provide: ProductsService, useValue: productsService },
         { provide: WarrantiesService, useValue: warrantiesService },
       ],
@@ -121,6 +130,15 @@ describe('Products and warranties route authorization', () => {
 
   it('returns 401 for a protected product write without a token', async () => {
     await request(app.getHttpServer()).post('/products').expect(401);
+  });
+
+  it('returns 401 when the user was disabled after logging in', async () => {
+    const oldToken = await token(Role.SELLER);
+    dbUser.isActive = false;
+    await request(app.getHttpServer())
+      .get('/warranties')
+      .set('Authorization', `Bearer ${oldToken}`)
+      .expect(401);
   });
 
   it('returns 403 when a customer attempts a seller/admin product write', async () => {
