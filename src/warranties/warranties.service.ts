@@ -13,7 +13,10 @@ import { WarrantyRegisteredBy } from '../common/enums/warranty-registered-by.enu
 import { WarrantyStatus } from '../common/enums/warranty-status.enum';
 import { Products } from '../products/entities/products.entity';
 import { Users } from '../users/entities/users.entity';
+import { UsersService } from '../users/users.service';
 import { CreateWarrantyDto } from './dto/create-warranty.dto';
+import { RegisterWarrantyDto } from './dto/register-warranty.dto';
+import { ReplaceWarrantyDto } from './dto/replace-warranty.dto';
 import { UpdateWarrantyDto } from './dto/update-warranty.dto';
 import { Warranties } from './entities/warranties.entity';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator';
@@ -31,14 +34,26 @@ export class WarrantiesService {
     private readonly productsRepo: Repository<Products>,
     @InjectRepository(Users)
     private readonly usersRepo: Repository<Users>,
+    private readonly usersService: UsersService,
   ) {}
 
-  async create(dto: CreateWarrantyDto): Promise<Warranties> {
-    const [product, customer, seller] = await Promise.all([
+  // Seller or admin: the warranty is ACTIVE straight away
+  async create(
+    dto: CreateWarrantyDto,
+    user: AuthenticatedUser,
+  ): Promise<Warranties> {
+    if (Boolean(dto.customerId) === Boolean(dto.customer)) {
+      throw new BadRequestException(
+        'Send either customerId or customer (for a walk-in), not both',
+      );
+    }
+
+    const [product, seller] = await Promise.all([
       this.findProduct(dto.productId),
-      this.findCustomer(dto.customerId),
-      this.findSeller(dto.sellerId),
+      this.resolveSeller(dto.sellerId, user),
     ]);
+    // Last, because it can create an account: nothing above may fail after it
+    const customer = await this.resolveCustomer(dto);
 
     return this.save(
       this.warrantiesRepo.create({
@@ -55,6 +70,35 @@ export class WarrantiesService {
         product,
         customer,
         seller,
+      }),
+    );
+  }
+
+  // Customer: waits for the product's seller (or an admin) to verify it
+  async register(
+    dto: RegisterWarrantyDto,
+    user: AuthenticatedUser,
+  ): Promise<Warranties> {
+    const [product, customer] = await Promise.all([
+      this.findProduct(dto.productId),
+      this.findCustomer(user.id),
+    ]);
+
+    return this.save(
+      this.warrantiesRepo.create({
+        serialNumber: dto.serialNumber,
+        purchaseDate: dto.purchaseDate,
+        expiryDate: this.calculateExpiryDate(
+          dto.purchaseDate,
+          product.warrantyMonths,
+        ),
+        status: WarrantyStatus.PENDING_VERIFICATION,
+        registeredBy: WarrantyRegisteredBy.CUSTOMER,
+        receiptUrl: null,
+        rejectionReason: null,
+        product,
+        customer,
+        seller: product.seller,
       }),
     );
   }
@@ -210,6 +254,7 @@ export class WarrantiesService {
     return {
       isValid:
         warranty.isActive &&
+        warranty.status === WarrantyStatus.ACTIVE &&
         warranty.expiryDate >= new Date().toISOString().slice(0, 10),
       expiryDate: warranty.expiryDate,
     };
@@ -228,12 +273,17 @@ export class WarrantiesService {
     return warranty;
   }
 
-  async replace(id: string, dto: CreateWarrantyDto): Promise<Warranties> {
-    const [warranty, product, customer, seller] = await Promise.all([
-      this.findOne(id),
+  async replace(
+    id: string,
+    dto: ReplaceWarrantyDto,
+    user: AuthenticatedUser,
+  ): Promise<Warranties> {
+    const warranty = await this.findOne(id);
+    this.assertOwnerOrAdmin(warranty, user);
+    const [product, customer, seller] = await Promise.all([
       this.findProduct(dto.productId),
       this.findCustomer(dto.customerId),
-      this.findSeller(dto.sellerId),
+      this.resolveSeller(dto.sellerId, user),
     ]);
 
     warranty.serialNumber = dto.serialNumber;
@@ -249,8 +299,13 @@ export class WarrantiesService {
     return this.save(warranty);
   }
 
-  async update(id: string, dto: UpdateWarrantyDto): Promise<Warranties> {
+  async update(
+    id: string,
+    dto: UpdateWarrantyDto,
+    user: AuthenticatedUser,
+  ): Promise<Warranties> {
     const warranty = await this.findOne(id);
+    this.assertOwnerOrAdmin(warranty, user);
     let recalculateExpiry = false;
 
     if (dto.productId !== undefined) {
@@ -261,7 +316,7 @@ export class WarrantiesService {
       warranty.customer = await this.findCustomer(dto.customerId);
     }
     if (dto.sellerId !== undefined) {
-      warranty.seller = await this.findSeller(dto.sellerId);
+      warranty.seller = await this.resolveSeller(dto.sellerId, user);
     }
     if (dto.serialNumber !== undefined)
       warranty.serialNumber = dto.serialNumber;
@@ -279,8 +334,9 @@ export class WarrantiesService {
     return this.save(warranty);
   }
 
-  async remove(id: string): Promise<Warranties> {
+  async remove(id: string, user: AuthenticatedUser): Promise<Warranties> {
     const warranty = await this.findOne(id);
+    this.assertOwnerOrAdmin(warranty, user);
     if (!warranty.isActive) return warranty;
 
     warranty.isActive = false;
@@ -288,7 +344,10 @@ export class WarrantiesService {
   }
 
   private async findProduct(id: string): Promise<Products> {
-    const product = await this.productsRepo.findOneBy({ id });
+    const product = await this.productsRepo.findOne({
+      where: { id },
+      relations: { seller: true },
+    });
     if (!product) {
       throw new NotFoundException(`Product ${id} not found`);
     }
@@ -322,6 +381,56 @@ export class WarrantiesService {
     return seller;
   }
 
+  // Sellers always act for themselves; admins must say which seller
+  private async resolveSeller(
+    sellerId: string | undefined,
+    user: AuthenticatedUser,
+  ): Promise<Users> {
+    if (user.role === Role.SELLER) {
+      if (sellerId && sellerId !== user.id) {
+        throw new ForbiddenException(
+          'Sellers can only register warranties under their own account',
+        );
+      }
+      return this.findSeller(user.id);
+    }
+    if (!sellerId) {
+      throw new BadRequestException('sellerId is required for admins');
+    }
+    return this.findSeller(sellerId);
+  }
+
+  private async resolveCustomer(dto: CreateWarrantyDto): Promise<Users> {
+    if (!dto.customer) return this.findCustomer(dto.customerId!);
+
+    // Check the serial first, so a duplicate does not create an account and send an email
+    const taken = await this.warrantiesRepo.exists({
+      where: {
+        serialNumber: dto.serialNumber,
+        product: { id: dto.productId },
+      },
+    });
+    if (taken) this.throwDuplicateSerial(dto.serialNumber, dto.productId);
+
+    const { name, email, phone } = dto.customer;
+    return this.usersService.findOrCreateCustomer(name, email, phone);
+  }
+
+  private assertOwnerOrAdmin(
+    warranty: Warranties,
+    user: AuthenticatedUser,
+  ): void {
+    if (user.role !== Role.ADMIN && warranty.seller.id !== user.id) {
+      throw new ForbiddenException('You can only manage your own warranties');
+    }
+  }
+
+  private throwDuplicateSerial(serialNumber: string, productId: string): never {
+    throw new ConflictException(
+      `Serial number ${serialNumber} already exists for product ${productId}`,
+    );
+  }
+
   private calculateExpiryDate(purchaseDate: string, warrantyMonths: number) {
     const [year, month, day] = purchaseDate.slice(0, 10).split('-').map(Number);
     const expiry = new Date(Date.UTC(year, month - 1 + warrantyMonths, 1));
@@ -337,9 +446,7 @@ export class WarrantiesService {
       return await this.warrantiesRepo.save(warranty);
     } catch (error: unknown) {
       if (this.isDuplicateEntry(error)) {
-        throw new ConflictException(
-          `Serial number ${warranty.serialNumber} already exists for product ${warranty.product.id}`,
-        );
+        this.throwDuplicateSerial(warranty.serialNumber, warranty.product.id);
       }
       throw error;
     }

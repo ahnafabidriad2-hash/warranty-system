@@ -27,6 +27,8 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { PaginationDto } from '../common/dto/pagination.dto';
 import { Role } from '../common/enums/role.enum';
 import { CreateWarrantyDto } from './dto/create-warranty.dto';
+import { RegisterWarrantyDto } from './dto/register-warranty.dto';
+import { ReplaceWarrantyDto } from './dto/replace-warranty.dto';
 import { UpdateWarrantyDto } from './dto/update-warranty.dto';
 import { WarrantyQueryDto } from './dto/warranty-query.dto';
 import {
@@ -51,7 +53,10 @@ export class WarrantiesController {
 
   @Post()
   @Roles(Role.SELLER, Role.ADMIN)
-  @ApiOperation({ summary: 'Register a warranty' })
+  @ApiOperation({
+    summary:
+      'Register a warranty for an existing or a walk-in customer (Seller, Admin)',
+  })
   @ApiResponse({
     status: 201,
     description: 'Warranty registered',
@@ -69,8 +74,38 @@ export class WarrantiesController {
     status: 409,
     description: 'Serial number already exists for this product',
   })
-  create(@Body() dto: CreateWarrantyDto) {
-    return this.warrantiesService.create(dto);
+  create(
+    @Body() dto: CreateWarrantyDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.warrantiesService.create(dto, user);
+  }
+
+  @Post('register')
+  @Roles(Role.CUSTOMER)
+  @ApiOperation({
+    summary:
+      'Register your own warranty; it stays PENDING_VERIFICATION until the seller verifies it (Customer)',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Warranty registered, waiting for verification',
+    type: WarrantyResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid input or product is inactive',
+  })
+  @ApiResponse({ status: 404, description: 'Product not found' })
+  @ApiResponse({
+    status: 409,
+    description: 'Serial number already exists for this product',
+  })
+  register(
+    @Body() dto: RegisterWarrantyDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.warrantiesService.register(dto, user);
   }
 
   @Get()
@@ -213,7 +248,8 @@ export class WarrantiesController {
 
   @Put(':id')
   @Roles(Role.SELLER, Role.ADMIN)
-  @ApiOperation({ summary: 'Replace a warranty' })
+  @ApiOperation({ summary: 'Replace a warranty, Seller: own only' })
+  @ApiResponse({ status: 403, description: 'Not your warranty' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({
     status: 200,
@@ -234,14 +270,16 @@ export class WarrantiesController {
   })
   replace(
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() dto: CreateWarrantyDto,
+    @Body() dto: ReplaceWarrantyDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.warrantiesService.replace(id, dto);
+    return this.warrantiesService.replace(id, dto, user);
   }
 
   @Patch(':id')
   @Roles(Role.SELLER, Role.ADMIN)
-  @ApiOperation({ summary: 'Partially update a warranty' })
+  @ApiOperation({ summary: 'Partially update a warranty, Seller: own only' })
+  @ApiResponse({ status: 403, description: 'Not your warranty' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({
     status: 200,
@@ -263,13 +301,17 @@ export class WarrantiesController {
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateWarrantyDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.warrantiesService.update(id, dto);
+    return this.warrantiesService.update(id, dto, user);
   }
 
   @Delete(':id')
   @Roles(Role.SELLER, Role.ADMIN)
-  @ApiOperation({ summary: 'Deactivate a warranty (soft delete)' })
+  @ApiOperation({
+    summary: 'Deactivate a warranty (soft delete), Seller: own only',
+  })
+  @ApiResponse({ status: 403, description: 'Not your warranty' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({
     status: 200,
@@ -279,7 +321,10 @@ export class WarrantiesController {
   })
   @ApiResponse({ status: 400, description: 'The id is not a valid UUID' })
   @ApiResponse({ status: 404, description: 'Warranty not found' })
-  remove(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.warrantiesService.remove(id);
+  remove(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.warrantiesService.remove(id, user);
   }
 }
