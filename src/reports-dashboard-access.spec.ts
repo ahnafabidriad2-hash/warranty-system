@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { Test } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { RolesGuard } from './auth/guards/roles.guard';
@@ -12,6 +13,7 @@ import { DashboardController } from './dashboard/dashboard.controller';
 import { DashboardService } from './dashboard/dashboard.service';
 import { ReportsController } from './reports/reports.controller';
 import { ReportsService } from './reports/reports.service';
+import { Users } from './users/entities/users.entity';
 
 jest.mock('./users/entities/users.entity', () => ({
   Users: class Users {},
@@ -33,13 +35,17 @@ describe('Reports and dashboard access', () => {
   let app: INestApplication<App>;
   let jwtService: JwtService;
 
-  const get = (path: string, role: Role) =>
-    request(app.getHttpServer())
+  let dbUser: { id: string; email: string; role: Role; isActive: boolean };
+
+  const get = (path: string, role: Role) => {
+    dbUser = { id: userId, email: 'a@test.com', role, isActive: true };
+    return request(app.getHttpServer())
       .get(path)
       .set(
         'Authorization',
         `Bearer ${jwtService.sign({ sub: userId, email: 'a@test.com', role })}`,
       );
+  };
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
@@ -49,6 +55,10 @@ describe('Reports and dashboard access', () => {
         JwtStrategy,
         RolesGuard,
         { provide: ConfigService, useValue: { getOrThrow: () => secret } },
+        {
+          provide: getRepositoryToken(Users),
+          useValue: { findOne: () => Promise.resolve(dbUser) },
+        },
         { provide: ReportsService, useValue: reports },
         { provide: DashboardService, useValue: dashboard },
       ],
