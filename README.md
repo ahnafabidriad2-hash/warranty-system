@@ -18,8 +18,9 @@ Needs only Docker Desktop, no Node or MySQL on your machine.
 
 - Compose uses its own MySQL, separate from the one on your machine. It ignores `DB_HOST`, `DB_PORT` and `DB_USERNAME` from `.env`.
 - Load the test data (Git Bash): `docker compose exec -T db sh -c 'mysql -uwarranty -p"$MYSQL_PASSWORD"' < database/test-data.sql`. It expects `DB_NAME=warranty_db`.
-- Stop: `docker compose down`. Your data stays.
-- MySQL keeps the `DB_PASSWORD` from the first run. To change it, run `docker compose down -v` first. This deletes the Docker database.
+- Uploaded files are kept in a Docker volume, not in the project folder.
+- Stop: `docker compose down`. Your data and uploaded files stay.
+- MySQL keeps the `DB_PASSWORD` from the first run. To change it, run `docker compose down -v` first. This deletes the Docker database and the uploaded files.
 
 ## Checks before you push
 GitHub runs these on every push and pull request (`.github/workflows/ci.yml`):

@@ -19,7 +19,8 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
-# "node" is the non-root user that comes with the image
+# "node" is the non-root user that comes with the image. It must own the uploads folder to save files.
+RUN mkdir uploads && chown node:node uploads
 USER node
 EXPOSE 3000
 CMD ["node", "dist/main"]
