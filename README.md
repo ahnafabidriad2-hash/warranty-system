@@ -8,7 +8,30 @@ Backend only: NestJS, TypeORM, MySQL. Test everything in Swagger.
 3. Run `npm install`.
 4. Copy `.env.example` to `.env` and put your own MySQL password in it.
 5. Run `npm run start:dev`.
-6. The 9 tables are created automatically in `warranty_db`.
+6. The migrations run when the app starts and create the 13 tables in `warranty_db`.
+
+## Database migrations
+TypeORM no longer changes tables by itself (`synchronize` is off). Every table change is a file in `src/migrations`. The app runs the new files when it starts, and the `migrations` table remembers which ones are done.
+
+**Your database is from before migrations?** The app stops with `Table 'categories' already exists`. Stop the app and run this once. It keeps your data:
+- Without Docker: `npm run db:adopt`
+- With Docker: `docker compose run --build --rm api sh -c "npx typeorm schema:sync -d dist/data-source.js && npx typeorm migration:run --fake -d dist/data-source.js"`
+
+It brings old tables up to date, then marks the migrations as done. Use it only on your own computer, never on the live database.
+
+**You changed an entity?**
+1. Start the app once, so your database has all the older migrations.
+2. Run `npm run migration:generate -- src/migrations/AddPhoneToUsers`, with a name that says what you changed.
+3. Read the new file. Renaming a column shows up as `DROP` and `ADD`, which deletes its data. Change that to `RENAME COLUMN` by hand.
+4. Start the app to run it, then commit the file together with the entity.
+
+| Command | What it does |
+|---|---|
+| `npm run migration:show` | Lists the migrations, `[X]` means done |
+| `npm run migration:run` | Runs the new ones without starting the app |
+| `npm run migration:revert` | Undoes the last one. Undoing `InitialSchema` deletes all tables. |
+
+**Online database:** set `DB_SSL=true` if the host needs an encrypted connection. If it also gives a CA certificate, put it in `DB_SSL_CA`.
 
 ## Run with Docker
 Needs only Docker Desktop, no Node or MySQL on your machine.
@@ -24,7 +47,7 @@ Needs only Docker Desktop, no Node or MySQL on your machine.
 
 ## Checks before you push
 GitHub runs these on every push and pull request (`.github/workflows/ci.yml`):
-`npm run lint:check`, `npm run typecheck`, `npm test`, `npm run build`, then a Docker start-up test.
+`npm run lint:check`, `npm run typecheck`, `npm test`, `npm run build`, then a Docker start-up test. That test also fails if an entity was changed without a migration.
 
 ## Roles
 ADMIN, SELLER, TECHNICIAN, CUSTOMER (see `src/common/enums/role.enum.ts`).

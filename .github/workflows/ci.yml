@@ -37,6 +37,8 @@ jobs:
           sed -i "s/^DB_PASSWORD=.*/DB_PASSWORD=$(openssl rand -hex 16)/; s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" .env
       - name: Start the API and MySQL
         run: docker compose up --build --detach --wait --wait-timeout 240
+      - name: Check that every entity change has a migration
+        run: docker compose exec -T api npx typeorm migration:generate --check -d dist/data-source.js dist/migrations/Missing
       - name: Load test data, log in and open the admin dashboard
         run: bash .github/scripts/smoke-test.sh
       - name: Show logs on failure

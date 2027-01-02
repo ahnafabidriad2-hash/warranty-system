@@ -1,7 +1,8 @@
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { getUploadDir } from './common/upload/upload.config';
+import { getDatabaseOptions } from './database.config';
 import { Module } from '@nestjs/common';
-import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { UsersModule } from './users/users.module';
@@ -26,17 +27,10 @@ import { RemindersModule } from './reminders/reminders.module';
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 10 }]),
     ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        type: 'mysql',
-        host: config.get<string>('DB_HOST'),
-        port: Number(config.get<string>('DB_PORT') ?? 3306),
-        username: config.get<string>('DB_USERNAME'),
-        password: config.get<string>('DB_PASSWORD'),
-        database: config.get<string>('DB_NAME'),
-        charset: 'utf8mb4',
-        autoLoadEntities: true,
-        synchronize: true,
+      useFactory: () => ({
+        ...getDatabaseOptions(),
+        // Runs the migrations this database does not have yet, before the API starts.
+        migrationsRun: true,
       }),
     }),
     ServeStaticModule.forRootAsync({
