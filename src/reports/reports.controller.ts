@@ -22,6 +22,14 @@ export class ReportsController {
     return this.reportsService.claimsByStatus();
   }
 
+  @Get('claims-by-month')
+  @ApiOperation({
+    summary: 'Number of claims in each of the last 12 months (Admin)',
+  })
+  claimsByMonth() {
+    return this.reportsService.claimsByMonth();
+  }
+
   @Get('repair-time')
   @ApiOperation({ summary: 'Average repair days by month (Admin)' })
   repairTime() {
