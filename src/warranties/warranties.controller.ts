@@ -9,10 +9,15 @@ import {
   Post,
   Put,
   Query,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
   ApiOperation,
   ApiParam,
   ApiQuery,
@@ -26,6 +31,7 @@ import type { AuthenticatedUser } from '../common/decorators/current-user.decora
 import { Roles } from '../common/decorators/roles.decorator';
 import { PaginationDto } from '../common/dto/pagination.dto';
 import { Role } from '../common/enums/role.enum';
+import { uploadOptions } from '../common/upload/upload.config';
 import { CreateWarrantyDto } from './dto/create-warranty.dto';
 import { RegisterWarrantyDto } from './dto/register-warranty.dto';
 import { ReplaceWarrantyDto } from './dto/replace-warranty.dto';
@@ -36,6 +42,7 @@ import {
   WarrantyResponseDto,
   WarrantyValidityResponseDto,
 } from './dto/warranty-response.dto';
+import { RemoveUploadOnErrorInterceptor } from './remove-upload-on-error.interceptor';
 import { WarrantiesService } from './warranties.service';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { Public } from '../common/decorators/public.decorator';
@@ -85,8 +92,29 @@ export class WarrantiesController {
   @Roles(Role.CUSTOMER)
   @ApiOperation({
     summary:
-      'Register your own warranty; it stays PENDING_VERIFICATION until the seller verifies it (Customer)',
+      'Register your own warranty with its receipt (jpg, png or pdf, max 5 MB); it stays PENDING_VERIFICATION until the seller verifies it (Customer)',
   })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['serialNumber', 'purchaseDate', 'productId', 'receipt'],
+      properties: {
+        serialNumber: { type: 'string', example: 'SN-2026-001' },
+        purchaseDate: { type: 'string', format: 'date', example: '2026-11-15' },
+        productId: {
+          type: 'string',
+          format: 'uuid',
+          example: '99999999-9999-4999-8999-999999999999',
+        },
+        receipt: { type: 'string', format: 'binary' },
+      },
+    },
+  })
+  @UseInterceptors(
+    RemoveUploadOnErrorInterceptor,
+    FileInterceptor('receipt', uploadOptions),
+  )
   @ApiResponse({
     status: 201,
     description: 'Warranty registered, waiting for verification',
@@ -94,7 +122,7 @@ export class WarrantiesController {
   })
   @ApiResponse({
     status: 400,
-    description: 'Invalid input or product is inactive',
+    description: 'Invalid input, missing receipt, or product is inactive',
   })
   @ApiResponse({ status: 404, description: 'Product not found' })
   @ApiResponse({
@@ -103,9 +131,10 @@ export class WarrantiesController {
   })
   register(
     @Body() dto: RegisterWarrantyDto,
+    @UploadedFile() receipt: Express.Multer.File | undefined,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.warrantiesService.register(dto, user);
+    return this.warrantiesService.register(dto, receipt, user);
   }
 
   @Get()
@@ -203,7 +232,10 @@ export class WarrantiesController {
     description: 'Warranty verification updated',
     type: WarrantyResponseDto,
   })
-  @ApiResponse({ status: 400, description: 'Warranty is not pending' })
+  @ApiResponse({
+    status: 400,
+    description: 'Warranty is not pending, or a rejection has no reason',
+  })
   @ApiResponse({ status: 403, description: 'Seller does not own the warranty' })
   @ApiResponse({ status: 404, description: 'Warranty not found' })
   verify(
@@ -230,10 +262,12 @@ export class WarrantiesController {
   }
 
   @Get(':id')
-  @Roles(Role.ADMIN)
+  @Roles(Role.ADMIN, Role.SELLER, Role.CUSTOMER)
   @ApiOperation({
-    summary: 'Get a warranty by id, including inactive warranties',
+    summary:
+      'Get a warranty by id, including inactive warranties (Seller, Customer: own only)',
   })
+  @ApiResponse({ status: 403, description: 'Not your warranty' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({
     status: 200,
@@ -242,8 +276,11 @@ export class WarrantiesController {
   })
   @ApiResponse({ status: 400, description: 'The id is not a valid UUID' })
   @ApiResponse({ status: 404, description: 'Warranty not found' })
-  findOne(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.warrantiesService.findOne(id);
+  findOne(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.warrantiesService.findOneFor(id, user);
   }
 
   @Put(':id')

@@ -3,14 +3,18 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, QueryFailedError, Repository } from 'typeorm';
+import { promises as fs } from 'fs';
+import { basename, join } from 'path';
+import { Brackets, Not, QueryFailedError, Repository } from 'typeorm';
 import { PaginationDto, paginate } from '../common/dto/pagination.dto';
 import { Role } from '../common/enums/role.enum';
 import { WarrantyRegisteredBy } from '../common/enums/warranty-registered-by.enum';
 import { WarrantyStatus } from '../common/enums/warranty-status.enum';
+import { getUploadDir } from '../common/upload/upload.config';
 import { Products } from '../products/entities/products.entity';
 import { Users } from '../users/entities/users.entity';
 import { UsersService } from '../users/users.service';
@@ -24,9 +28,12 @@ import { WarrantyQueryDto } from './dto/warranty-query.dto';
 import { VerifyWarrantyDto } from './dto/verify-warranty.dto';
 import { ExpiringWarrantiesQueryDto } from './dto/expiring-warranties-query.dto';
 import { daysFromToday, today } from '../common/date.util';
+import { WarrantyNotificationsService } from './warranty-notifications.service';
 
 @Injectable()
 export class WarrantiesService {
+  private readonly logger = new Logger(WarrantiesService.name);
+
   constructor(
     @InjectRepository(Warranties)
     private readonly warrantiesRepo: Repository<Warranties>,
@@ -35,6 +42,7 @@ export class WarrantiesService {
     @InjectRepository(Users)
     private readonly usersRepo: Repository<Users>,
     private readonly usersService: UsersService,
+    private readonly warrantyNotifications: WarrantyNotificationsService,
   ) {}
 
   // Seller or admin: the warranty is ACTIVE straight away
@@ -47,6 +55,7 @@ export class WarrantiesService {
         'Send either customerId or customer (for a walk-in), not both',
       );
     }
+    this.assertNotFuture(dto.purchaseDate);
 
     const [product, seller] = await Promise.all([
       this.findProduct(dto.productId),
@@ -55,52 +64,55 @@ export class WarrantiesService {
     // Last, because it can create an account: nothing above may fail after it
     const customer = await this.resolveCustomer(dto);
 
-    return this.save(
-      this.warrantiesRepo.create({
-        serialNumber: dto.serialNumber,
-        purchaseDate: dto.purchaseDate,
-        expiryDate: this.calculateExpiryDate(
-          dto.purchaseDate,
-          product.warrantyMonths,
-        ),
-        status: WarrantyStatus.ACTIVE,
-        registeredBy: WarrantyRegisteredBy.SELLER,
-        receiptUrl: null,
-        rejectionReason: null,
-        product,
-        customer,
-        seller,
-      }),
-    );
+    return this.saveRegistration({
+      serialNumber: dto.serialNumber,
+      purchaseDate: dto.purchaseDate,
+      expiryDate: this.calculateExpiryDate(
+        dto.purchaseDate,
+        product.warrantyMonths,
+      ),
+      status: WarrantyStatus.ACTIVE,
+      registeredBy: WarrantyRegisteredBy.SELLER,
+      receiptUrl: null,
+      rejectionReason: null,
+      product,
+      customer,
+      seller,
+    });
   }
 
   // Customer: waits for the product's seller (or an admin) to verify it
   async register(
     dto: RegisterWarrantyDto,
+    receipt: Express.Multer.File | undefined,
     user: AuthenticatedUser,
   ): Promise<Warranties> {
+    if (!receipt) {
+      throw new BadRequestException('A receipt (jpg, png or pdf) is required');
+    }
+    this.assertNotFuture(dto.purchaseDate);
     const [product, customer] = await Promise.all([
       this.findProduct(dto.productId),
       this.findCustomer(user.id),
     ]);
 
-    return this.save(
-      this.warrantiesRepo.create({
-        serialNumber: dto.serialNumber,
-        purchaseDate: dto.purchaseDate,
-        expiryDate: this.calculateExpiryDate(
-          dto.purchaseDate,
-          product.warrantyMonths,
-        ),
-        status: WarrantyStatus.PENDING_VERIFICATION,
-        registeredBy: WarrantyRegisteredBy.CUSTOMER,
-        receiptUrl: null,
-        rejectionReason: null,
-        product,
-        customer,
-        seller: product.seller,
-      }),
-    );
+    const warranty = await this.saveRegistration({
+      serialNumber: dto.serialNumber,
+      purchaseDate: dto.purchaseDate,
+      expiryDate: this.calculateExpiryDate(
+        dto.purchaseDate,
+        product.warrantyMonths,
+      ),
+      status: WarrantyStatus.PENDING_VERIFICATION,
+      registeredBy: WarrantyRegisteredBy.CUSTOMER,
+      receiptUrl: `/uploads/${receipt.filename}`,
+      rejectionReason: null,
+      product,
+      customer,
+      seller: product.seller,
+    });
+    await this.warrantyNotifications.registered(warranty);
+    return warranty;
   }
 
   async findAll(query: WarrantyQueryDto, user: AuthenticatedUser) {
@@ -203,7 +215,9 @@ export class WarrantiesService {
       ? WarrantyStatus.ACTIVE
       : WarrantyStatus.REJECTED;
     warranty.rejectionReason = dto.approve ? null : (dto.reason ?? null);
-    return this.save(warranty);
+    const saved = await this.save(warranty);
+    await this.warrantyNotifications.verified(saved);
+    return saved;
   }
 
   async findExpiring(
@@ -260,6 +274,18 @@ export class WarrantiesService {
     };
   }
 
+  // Admin: any warranty. Seller and customer: only their own.
+  async findOneFor(id: string, user: AuthenticatedUser): Promise<Warranties> {
+    const warranty = await this.findOne(id);
+    const isOwn =
+      (user.role === Role.SELLER && warranty.seller.id === user.id) ||
+      (user.role === Role.CUSTOMER && warranty.customer.id === user.id);
+    if (user.role !== Role.ADMIN && !isOwn) {
+      throw new ForbiddenException('This warranty is not yours');
+    }
+    return warranty;
+  }
+
   async findOne(id: string): Promise<Warranties> {
     const warranty = await this.warrantiesRepo.findOne({
       where: { id },
@@ -280,6 +306,7 @@ export class WarrantiesService {
   ): Promise<Warranties> {
     const warranty = await this.findOne(id);
     this.assertOwnerOrAdmin(warranty, user);
+    this.assertNotFuture(dto.purchaseDate);
     const [product, customer, seller] = await Promise.all([
       this.findProduct(dto.productId),
       this.findCustomer(dto.customerId),
@@ -306,6 +333,7 @@ export class WarrantiesService {
   ): Promise<Warranties> {
     const warranty = await this.findOne(id);
     this.assertOwnerOrAdmin(warranty, user);
+    if (dto.purchaseDate !== undefined) this.assertNotFuture(dto.purchaseDate);
     let recalculateExpiry = false;
 
     if (dto.productId !== undefined) {
@@ -408,12 +436,57 @@ export class WarrantiesService {
       where: {
         serialNumber: dto.serialNumber,
         product: { id: dto.productId },
+        status: Not(WarrantyStatus.REJECTED), // a rejected one can be replaced
       },
     });
     if (taken) this.throwDuplicateSerial(dto.serialNumber, dto.productId);
 
     const { name, email, phone } = dto.customer;
     return this.usersService.findOrCreateCustomer(name, email, phone);
+  }
+
+  // A rejected warranty still holds its serial number, so a new registration
+  // takes over that row. It was never active, so it has no claims.
+  private async saveRegistration(
+    values: Partial<Warranties>,
+  ): Promise<Warranties> {
+    const rejected = await this.warrantiesRepo.findOne({
+      where: {
+        serialNumber: values.serialNumber,
+        product: { id: values.product!.id },
+        status: WarrantyStatus.REJECTED,
+      },
+    });
+    if (!rejected) return this.save(this.warrantiesRepo.create(values));
+
+    const oldReceiptUrl = rejected.receiptUrl;
+    const saved = await this.save(
+      Object.assign(rejected, values, {
+        isActive: true,
+        createdAt: new Date(),
+      }),
+    );
+    if (oldReceiptUrl) await this.removeReceipt(oldReceiptUrl);
+    return saved;
+  }
+
+  // The warranty is already saved, so a leftover file must not fail the request
+  private async removeReceipt(receiptUrl: string): Promise<void> {
+    try {
+      await fs.rm(join(getUploadDir(), basename(receiptUrl)), { force: true });
+    } catch (error) {
+      this.logger.error(`Could not delete ${receiptUrl}: ${String(error)}`);
+    }
+  }
+
+  private assertNotFuture(purchaseDate: string): void {
+    // Use the date in Bangladesh: the server clock may be in UTC (Docker)
+    const todayInDhaka = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+    }).format(new Date());
+    if (purchaseDate.slice(0, 10) > todayInDhaka) {
+      throw new BadRequestException('purchaseDate cannot be in the future');
+    }
   }
 
   private assertOwnerOrAdmin(
