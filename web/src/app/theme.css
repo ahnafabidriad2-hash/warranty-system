@@ -1,0 +1,114 @@
+
+/* This is for Light mode which is the main style */
+:root {
+  color-scheme: light;
+
+  --bg-page: #ecf1f4;
+  --bg-surface: #ffffff;
+  --bg-raised: #f1f5f6;
+  --bg-quiet: #f1f5f6;
+  --bg-hover: #e3ebee;
+  --bg-table-head: #f1f5f6;
+  --bg-row-hover: #f6f9fa;
+  --bg-globe: #0b1326;
+
+  --text-primary: #111b22;
+  --text-muted: #53626d;
+  --text-accent: #0e7490;
+  --text-inverse: #ffffff;
+
+  --action-primary: #2563eb;
+  --action-primary-hover: #1d4ed8;
+
+  --border-default: #d7e1e5;
+  --border-input: #7e909b;
+  --border-focus: #2563eb;
+  --border-error: #dc2626;
+
+  --brand-accent: #0e7490;
+  --brand-on-accent: #ffffff;
+  --brand-accent-soft: #d9f3f7;
+
+  --status-wait-bg: #fef3c7;
+  --status-wait-text: #92400e;
+  --status-good-bg: #d1fae5;
+  --status-good-text: #065f46;
+  --status-blue-bg: #dbeafe;
+  --status-blue-text: #1e40af;
+  --status-bad-bg: #fee2e2;
+  --status-bad-text: #991b1b;
+  --status-neutral-bg: #e3ebee;
+  --status-neutral-text: #3b4a54;
+
+  --chart-cyan: #0891b2;
+  --chart-blue: #2563eb;
+  --chart-violet: #7c3aed;
+  --chart-grid: #dce5e9;
+  --chart-track: #e3ebee;
+  --chart-pending: #c98500;
+  --chart-approved: #0891b2;
+  --chart-rejected: #dc4c54;
+  --chart-in-repair: #2563eb;
+  --chart-resolved: #059669;
+  --chart-cancelled: #8392a0;
+
+  --gradient-brand-start: #0891b2;
+  --gradient-brand-end: #2563eb;
+  --gradient-glow-left: #c4f0e0;
+  --gradient-glow-right: #b5e8ef;
+
+  --overlay-shadow: 0 12px 40px #0d141a29;
+}
+
+/* This is for dark mode */
+.dark {
+  color-scheme: dark;
+
+  --bg-page: #070c18;
+  --bg-surface: #15203a;
+  --bg-raised: #24355c;
+  --bg-quiet: #24355c;
+  --bg-hover: #2e4270;
+  --bg-table-head: #22325a;
+  --bg-row-hover: #1c2a4b;
+
+  --text-primary: #f1f5f9;
+  --text-muted: #b8c4d9;
+  --text-accent: #22d3ee;
+
+  --border-default: #3d5180;
+  --border-input: #8296c0;
+  --border-focus: #22d3ee;
+  --border-error: #f87171;
+
+  --brand-accent: #22d3ee;
+  --brand-on-accent: #0b1220;
+  --brand-accent-soft: #0f3f57;
+
+  --status-wait-bg: #4a3607;
+  --status-wait-text: #fcd34d;
+  --status-good-bg: #0b4a37;
+  --status-good-text: #6ee7b7;
+  --status-blue-bg: #1e4390;
+  --status-blue-text: #bfdbfe;
+  --status-bad-bg: #6b1f2b;
+  --status-bad-text: #fca5a5;
+  --status-neutral-bg: #2e4270;
+  --status-neutral-text: #e2e8f0;
+
+  --chart-cyan: #22d3ee;
+  --chart-blue: #3b82f6;
+  --chart-violet: #a78bfa;
+  --chart-grid: #2c3b61;
+  --chart-track: #24355c;
+  --chart-approved: #0ea5c6;
+  --chart-rejected: #e5646a;
+  --chart-in-repair: #3b82f6;
+  --chart-resolved: #1fa97a;
+  --chart-cancelled: #7c8baa;
+
+  --gradient-brand-start: #22d3ee;
+  --gradient-brand-end: #3b82f6;
+  --gradient-glow-left: transparent;
+  --gradient-glow-right: transparent;
+}

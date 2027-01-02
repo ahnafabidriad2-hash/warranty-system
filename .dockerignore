@@ -11,6 +11,7 @@ coverage
 .idea
 test
 database
+web
 uploads
 *.md
 *.log
