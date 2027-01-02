@@ -1,0 +1,128 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./theme.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: var(--font-onest);
+
+  --color-page: var(--bg-page);
+  --color-surface: var(--bg-surface);
+  --color-raised: var(--bg-raised);
+  --color-quiet: var(--bg-quiet);
+  --color-hover: var(--bg-hover);
+  --color-table-head: var(--bg-table-head);
+  --color-row-hover: var(--bg-row-hover);
+  --color-globe: var(--bg-globe);
+
+  --color-ink: var(--text-primary);
+  --color-ink-muted: var(--text-muted);
+  --color-ink-accent: var(--text-accent);
+  --color-ink-inverse: var(--text-inverse);
+
+  --color-action: var(--action-primary);
+  --color-action-hover: var(--action-primary-hover);
+
+  --color-line: var(--border-default);
+  --color-line-input: var(--border-input);
+  --color-line-focus: var(--border-focus);
+  --color-line-error: var(--border-error);
+
+  --color-brand: var(--brand-accent);
+  --color-brand-on: var(--brand-on-accent);
+  --color-brand-soft: var(--brand-accent-soft);
+
+  --color-wait-bg: var(--status-wait-bg);
+  --color-wait-text: var(--status-wait-text);
+  --color-good-bg: var(--status-good-bg);
+  --color-good-text: var(--status-good-text);
+  --color-blue-bg: var(--status-blue-bg);
+  --color-blue-text: var(--status-blue-text);
+  --color-bad-bg: var(--status-bad-bg);
+  --color-bad-text: var(--status-bad-text);
+  --color-neutral-bg: var(--status-neutral-bg);
+  --color-neutral-text: var(--status-neutral-text);
+
+  --color-background: var(--bg-page);
+  --color-foreground: var(--text-primary);
+  --color-card: var(--bg-surface);
+  --color-card-foreground: var(--text-primary);
+  --color-popover: var(--bg-surface);
+  --color-popover-foreground: var(--text-primary);
+  --color-primary: var(--action-primary);
+  --color-primary-foreground: var(--text-inverse);
+  --color-secondary: var(--bg-quiet);
+  --color-secondary-foreground: var(--text-primary);
+  --color-muted: var(--bg-quiet);
+  --color-muted-foreground: var(--text-muted);
+  --color-accent: var(--bg-hover);
+  --color-accent-foreground: var(--text-primary);
+  --color-destructive: var(--border-error);
+  --color-border: var(--border-default);
+  --color-input: var(--border-input);
+  --color-ring: var(--border-focus);
+
+  /* Figma radius 8, 12, 14, 20 */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+
+  --shadow-overlay: var(--overlay-shadow);
+
+  /* Figma text styles: text-display, text-metric, text-heading-l, ... */
+  --text-display: 34px;
+  --text-display--line-height: 39px;
+  --text-display--letter-spacing: -0.042em;
+  --text-display--font-weight: 600;
+  --text-metric: 40px;
+  --text-metric--line-height: 42px;
+  --text-metric--letter-spacing: -0.06em;
+  --text-metric--font-weight: 600;
+  --text-heading-l: 22px;
+  --text-heading-l--line-height: 28px;
+  --text-heading-l--letter-spacing: -0.03em;
+  --text-heading-l--font-weight: 600;
+  --text-heading-m: 18px;
+  --text-heading-m--line-height: 24px;
+  --text-heading-m--letter-spacing: -0.025em;
+  --text-heading-m--font-weight: 500;
+  --text-body: 15px;
+  --text-body--line-height: 23px;
+  --text-body-s: 14px;
+  --text-body-s--line-height: 20px;
+  --text-caption: 13px;
+  --text-caption--line-height: 17px;
+}
+
+@layer base {
+  * {
+    border-color: var(--border-default);
+  }
+
+  body {
+    min-height: 100dvh;
+    color: var(--text-primary);
+    font-family: var(--font-onest), sans-serif;
+    font-size: 15px;
+    line-height: 23px;
+    background-color: var(--bg-page);
+    background-image:
+      radial-gradient(
+        60% 60% at 100% 0,
+        var(--gradient-glow-right),
+        transparent
+      ),
+      radial-gradient(
+        60% 60% at 0 100%,
+        var(--gradient-glow-left),
+        transparent
+      );
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+  }
+}
