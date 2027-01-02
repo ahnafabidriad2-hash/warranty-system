@@ -1,5 +1,13 @@
 import { ApiProperty } from '@nestjs/swagger';
 
+export class ProductSellerDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ example: 'Test Seller' })
+  name: string;
+}
+
 export class ProductResponseDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
@@ -19,8 +27,8 @@ export class ProductResponseDto {
   @ApiProperty({ type: 'object', additionalProperties: true })
   category: Record<string, unknown>;
 
-  @ApiProperty({ type: 'object', additionalProperties: true })
-  seller: Record<string, unknown>;
+  @ApiProperty({ type: ProductSellerDto })
+  seller: ProductSellerDto;
 
   @ApiProperty({ format: 'date-time' })
   createdAt: Date;

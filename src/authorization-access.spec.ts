@@ -44,6 +44,7 @@ describe('Products and warranties route authorization', () => {
     checkValidity: jest.Mock;
     findExpiring: jest.Mock;
     verify: jest.Mock;
+    findOneFor: jest.Mock;
     findOne: jest.Mock;
     replace: jest.Mock;
     update: jest.Mock;
@@ -83,6 +84,7 @@ describe('Products and warranties route authorization', () => {
       checkValidity: jest.fn().mockResolvedValue({ isValid: true }),
       findExpiring: jest.fn().mockResolvedValue({ data: [], meta: {} }),
       verify: jest.fn().mockResolvedValue({}),
+      findOneFor: jest.fn().mockResolvedValue({}),
       findOne: jest.fn().mockResolvedValue({}),
       replace: jest.fn().mockResolvedValue({}),
       update: jest.fn().mockResolvedValue({}),
@@ -214,5 +216,18 @@ describe('Products and warranties route authorization', () => {
       .get('/warranties')
       .set('Authorization', `Bearer ${await token(Role.ADMIN)}`)
       .expect(200);
+  });
+
+  it('needs a reason to reject a warranty, but not to approve it', async () => {
+    const verify = async (body: object) =>
+      request(app.getHttpServer())
+        .patch('/warranties/99999999-9999-4999-8999-999999999999/verify')
+        .set('Authorization', `Bearer ${await token(Role.SELLER)}`)
+        .send(body);
+
+    expect((await verify({ approve: false })).status).toBe(400);
+    expect((await verify({ approve: false, reason: '  ' })).status).toBe(400);
+    expect((await verify({ approve: false, reason: 'Fake' })).status).toBe(200);
+    expect((await verify({ approve: true })).status).toBe(200);
   });
 });

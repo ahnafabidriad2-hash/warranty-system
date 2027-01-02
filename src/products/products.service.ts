@@ -27,10 +27,7 @@ export class ProductsService {
     private readonly usersRepo: Repository<Users>,
   ) {}
 
-  async create(
-    dto: CreateProductDto,
-    user: AuthenticatedUser,
-  ): Promise<Products> {
+  async create(dto: CreateProductDto, user: AuthenticatedUser) {
     const category = await this.findCategory(dto.categoryId);
     const seller = await this.resolveSeller(dto.sellerId, user);
 
@@ -42,7 +39,7 @@ export class ProductsService {
       seller,
     });
 
-    return this.productsRepo.save(product);
+    return this.withPublicSeller(await this.productsRepo.save(product));
   }
 
   async findAll(query: ProductQueryDto) {
@@ -83,10 +80,18 @@ export class ProductsService {
 
     qb.skip((query.page - 1) * query.limit).take(query.limit);
     const [products, total] = await qb.getManyAndCount();
-    return paginate(products, total, query);
+    return paginate(
+      products.map((product) => this.withPublicSeller(product)),
+      total,
+      query,
+    );
   }
 
-  async findOne(id: string): Promise<Products> {
+  async findOne(id: string) {
+    return this.withPublicSeller(await this.findEntity(id));
+  }
+
+  private async findEntity(id: string): Promise<Products> {
     const product = await this.productsRepo.findOne({
       where: { id },
       relations: { category: true, seller: true },
@@ -99,12 +104,8 @@ export class ProductsService {
     return product;
   }
 
-  async update(
-    id: string,
-    dto: UpdateProductDto,
-    user: AuthenticatedUser,
-  ): Promise<Products> {
-    const product = await this.findOne(id);
+  async update(id: string, dto: UpdateProductDto, user: AuthenticatedUser) {
+    const product = await this.findEntity(id);
     this.assertOwnerOrAdmin(product, user);
 
     if (dto.categoryId !== undefined) {
@@ -124,15 +125,11 @@ export class ProductsService {
       product.warrantyMonths = dto.warrantyMonths;
     }
 
-    return this.productsRepo.save(product);
+    return this.withPublicSeller(await this.productsRepo.save(product));
   }
 
-  async replace(
-    id: string,
-    dto: CreateProductDto,
-    user: AuthenticatedUser,
-  ): Promise<Products> {
-    const product = await this.findOne(id);
+  async replace(id: string, dto: CreateProductDto, user: AuthenticatedUser) {
+    const product = await this.findEntity(id);
     this.assertOwnerOrAdmin(product, user);
     const category = await this.findCategory(dto.categoryId);
     const seller = await this.resolveSeller(dto.sellerId, user);
@@ -143,16 +140,22 @@ export class ProductsService {
     product.category = category;
     product.seller = seller;
 
-    return this.productsRepo.save(product);
+    return this.withPublicSeller(await this.productsRepo.save(product));
   }
 
-  async remove(id: string, user: AuthenticatedUser): Promise<Products> {
-    const product = await this.findOne(id);
+  async remove(id: string, user: AuthenticatedUser) {
+    const product = await this.findEntity(id);
     this.assertOwnerOrAdmin(product, user);
-    if (!product.isActive) return product;
+    if (!product.isActive) return this.withPublicSeller(product);
 
     product.isActive = false;
-    return this.productsRepo.save(product);
+    return this.withPublicSeller(await this.productsRepo.save(product));
+  }
+
+  // Products can be read without logging in, so never send the seller's email or phone
+  private withPublicSeller(product: Products) {
+    const { id, name } = product.seller;
+    return { ...product, seller: { id, name } };
   }
 
   private async findCategory(id: string): Promise<Categories> {

@@ -14,11 +14,15 @@ import type { UsersService } from '../users/users.service';
 import { CreateWarrantyDto } from './dto/create-warranty.dto';
 import { Warranties } from './entities/warranties.entity';
 import { WarrantiesService } from './warranties.service';
+import type { WarrantyNotificationsService } from './warranty-notifications.service';
 
 jest.mock('../users/entities/users.entity', () => ({
   Users: class Users {},
 }));
 
+jest.mock('./warranty-notifications.service', () => ({
+  WarrantyNotificationsService: class WarrantyNotificationsService {},
+}));
 jest.mock('../users/users.service', () => ({
   UsersService: class UsersService {},
 }));
@@ -38,6 +42,12 @@ describe('WarrantiesService', () => {
   const otherSellerId = '11111111-1111-4111-8111-111111111111';
   const as = (role: Role, id: string) => ({ id, email: 'u@example.com', role });
   const seller = as(Role.SELLER, sellerId);
+  const registerDto = {
+    serialNumber: 'SN-1',
+    purchaseDate: '2026-11-15',
+    productId,
+  };
+  const receipt = { filename: 'new.pdf' } as Express.Multer.File;
   const admin = as(Role.ADMIN, '55555555-5555-4555-8555-555555555555');
 
   let service: WarrantiesService;
@@ -50,6 +60,7 @@ describe('WarrantiesService', () => {
     find: jest.Mock;
     exists: jest.Mock;
   };
+  let notifications: { registered: jest.Mock; verified: jest.Mock };
   let usersService: { findOrCreateCustomer: jest.Mock };
   let productsRepo: {
     findOne: jest.Mock;
@@ -68,6 +79,7 @@ describe('WarrantiesService', () => {
       find: jest.fn(),
       exists: jest.fn().mockResolvedValue(false),
     };
+    notifications = { registered: jest.fn(), verified: jest.fn() };
     usersService = { findOrCreateCustomer: jest.fn() };
     productsRepo = {
       findOne: jest.fn().mockResolvedValue({
@@ -91,6 +103,7 @@ describe('WarrantiesService', () => {
       productsRepo as unknown as Repository<Products>,
       usersRepo as unknown as Repository<Users>,
       usersService as unknown as UsersService,
+      notifications as unknown as WarrantyNotificationsService,
     );
   });
 
@@ -269,6 +282,7 @@ describe('WarrantiesService', () => {
 
     expect(verified.status).toBe(WarrantyStatus.ACTIVE);
     expect(verified.rejectionReason).toBeNull();
+    expect(notifications.verified).toHaveBeenCalledWith(verified);
   });
 
   it('rejects verification by a seller who does not own the warranty', async () => {
@@ -417,7 +431,8 @@ describe('WarrantiesService', () => {
     );
 
     const created = await service.register(
-      { serialNumber: 'SN-1', purchaseDate: '2026-11-15', productId },
+      registerDto,
+      receipt,
       as(Role.CUSTOMER, customerId),
     );
 
@@ -426,6 +441,8 @@ describe('WarrantiesService', () => {
     expect(created.customer.id).toBe(customerId);
     expect(created.seller.id).toBe(sellerId);
     expect(created.expiryDate).toBe('2027-11-15');
+    expect(created.receiptUrl).toBe('/uploads/new.pdf');
+    expect(notifications.registered).toHaveBeenCalledWith(created);
   });
 
   describe('walk-in customer', () => {
@@ -466,5 +483,80 @@ describe('WarrantiesService', () => {
         service.create({ ...dto, customerId: undefined }, seller),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
+  });
+
+  it('needs a receipt for a customer registration', async () => {
+    await expect(
+      service.register(registerDto, undefined, as(Role.CUSTOMER, customerId)),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(warrantiesRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('reuses a rejected warranty when its serial is registered again', async () => {
+    warrantiesRepo.findOne.mockResolvedValue({
+      id: warrantyId,
+      status: WarrantyStatus.REJECTED,
+      rejectionReason: 'Blurry receipt',
+      receiptUrl: null,
+    });
+    warrantiesRepo.save.mockImplementation((value: Warranties) =>
+      Promise.resolve(value),
+    );
+
+    const again = await service.register(
+      registerDto,
+      receipt,
+      as(Role.CUSTOMER, customerId),
+    );
+
+    expect(again).toMatchObject({
+      id: warrantyId,
+      status: WarrantyStatus.PENDING_VERIFICATION,
+      rejectionReason: null,
+      receiptUrl: '/uploads/new.pdf',
+    });
+  });
+
+  it('rejects a purchase date in the future everywhere it can be set', async () => {
+    const purchaseDate = '2999-01-01';
+    warrantiesRepo.findOne.mockResolvedValue({
+      id: warrantyId,
+      seller: { id: sellerId },
+    });
+
+    const attempts = [
+      service.create({ ...dto, purchaseDate }, seller),
+      service.register(
+        { ...registerDto, purchaseDate },
+        receipt,
+        as(Role.CUSTOMER, customerId),
+      ),
+      service.replace(warrantyId, { ...dto, customerId, purchaseDate }, seller),
+      service.update(warrantyId, { purchaseDate }, seller),
+    ];
+    for (const attempt of await Promise.allSettled(attempts)) {
+      expect(attempt).toMatchObject({
+        status: 'rejected',
+        reason: { message: 'purchaseDate cannot be in the future' },
+      });
+    }
+    expect(warrantiesRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('shows a warranty only to its customer, its seller and admins', async () => {
+    warrantiesRepo.findOne.mockResolvedValue({
+      id: warrantyId,
+      seller: { id: sellerId },
+      customer: { id: customerId },
+    });
+
+    for (const user of [seller, admin, as(Role.CUSTOMER, customerId)]) {
+      await expect(service.findOneFor(warrantyId, user)).resolves.toBeDefined();
+    }
+    for (const role of [Role.SELLER, Role.CUSTOMER]) {
+      await expect(
+        service.findOneFor(warrantyId, as(role, otherSellerId)),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    }
   });
 });

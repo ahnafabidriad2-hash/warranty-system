@@ -125,4 +125,15 @@ describe('ProductsService ownership', () => {
     ).resolves.toMatchObject({ name: 'Updated name' });
     expect(productsRepo.save).toHaveBeenCalledWith(product);
   });
+
+  it('never returns the seller’s email or phone', async () => {
+    productsRepo.findOne.mockResolvedValue({
+      id: productId,
+      seller: { id: sellerId, name: 'Shop', email: 'a@b.com', phone: '017' },
+    });
+
+    const product = await service.findOne(productId);
+
+    expect(product.seller).toEqual({ id: sellerId, name: 'Shop' });
+  });
 });
