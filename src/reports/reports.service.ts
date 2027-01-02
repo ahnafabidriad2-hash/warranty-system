@@ -36,6 +36,29 @@ export class ReportsService {
     }));
   }
 
+  // GET /reports/claims-by-month: claims submitted in each of the last 12 months, oldest first
+  async claimsByMonth() {
+    const now = new Date();
+    const months = Array.from({ length: 12 }, (_, i) => {
+      const date = new Date(now.getFullYear(), now.getMonth() - 11 + i, 1);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+    });
+
+    const rows = await this.claimsRepo
+      .createQueryBuilder('claim')
+      .select("DATE_FORMAT(claim.createdAt, '%Y-%m')", 'month')
+      .addSelect('COUNT(*)', 'count')
+      .where('claim.createdAt >= :start', { start: `${months[0]}-01` })
+      .groupBy('month')
+      .getRawMany<{ month: string; count: string }>();
+
+    // a month with no claims is still listed, with 0, so the chart has no gaps
+    return months.map((month) => ({
+      month,
+      count: Number(rows.find((row) => row.month === month)?.count ?? 0),
+    }));
+  }
+
   // GET /reports/repair-time: average days from assignment to completion, by completion month
   async repairTime() {
     const rows = await this.repairsRepo

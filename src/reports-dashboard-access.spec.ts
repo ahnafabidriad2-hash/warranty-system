@@ -28,6 +28,7 @@ describe('Reports and dashboard access', () => {
   };
   const reports = {
     claimsByStatus: jest.fn().mockResolvedValue([]),
+    claimsByMonth: jest.fn().mockResolvedValue([]),
     repairTime: jest.fn().mockResolvedValue([]),
     topProducts: jest.fn().mockResolvedValue([]),
     partsCost: jest.fn().mockResolvedValue({}),
@@ -80,6 +81,7 @@ describe('Reports and dashboard access', () => {
 
   it.each([
     '/reports/claims-by-status',
+    '/reports/claims-by-month',
     '/reports/repair-time',
     '/reports/top-products',
     '/reports/parts-cost',
